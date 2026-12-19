@@ -77,7 +77,7 @@ SSH 和远端脚本都无法启动一台已经关机的主机。主机断电后�
 
 ### 一次性安装
 
-1. 在当前 Windows 用户下生成专用无口令 Ed25519 密钥，并用 NTFS ACL 仅允许该用户读取：
+1. 在当前 Windows 用户下生成专用无口令 Ed25519 密钥，并用 NTFS ACL 收紧为当前用户读写（仅保留 SYSTEM/Administrators 的受信任显式条目，不继承其他用户权限）：
 
    ```powershell
    ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\pyagentdeck_radiance" -N '""' -C pyagentdeck-radiance
