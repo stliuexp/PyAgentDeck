@@ -20,6 +20,10 @@ import time
 import tomllib
 import urllib.request
 
+# Never let the test window poll or seed from the operator's real remote profile.
+os.environ["PYAGENTDECK_REMOTE_CONFIG"] = os.path.join(
+    tempfile.gettempdir(), "pyagentdeck-test-remote-no-profile-%d.json" % os.getpid())
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gui"))
 
@@ -166,6 +170,7 @@ def live_cycle(args):
     check("live: the log holds the exit", "服务已退出" in tab.log_view.get("1.0", "end"), tab.log_view.get("1.0", "end-20c"))
     print("after stop: %s" % tab.s["status"].get())
     tool.server.shutdown()
+    tool.remote.shutdown()
     tool.destroy()
     return failures
 
@@ -184,6 +189,7 @@ def screenshots(args):
         shot(option(args, "--shot-script"), target, tool)
         print(target)
     tool.server.shutdown()
+    tool.remote.shutdown()
     tool.destroy()
     return []
 
@@ -539,7 +545,8 @@ app.messagebox = answers
 tool = app.Tool()
 tool.withdraw()
 book = tool.winfo_children()[0]
-check("window: three tabs", [book.tab(tab_id, "text") for tab_id in book.tabs()] == ["llama.cpp 服务", "OpenCode", "Codex"])
+check("window: four tabs", [book.tab(tab_id, "text") for tab_id in book.tabs()] ==
+      ["llama.cpp 服务", "远程服务", "OpenCode", "Codex"])
 
 tab = tool.server
 builds = app.available_builds()
@@ -597,8 +604,8 @@ else:
     print("skip local llama.cpp checks: no llama-cuda build in this checkout")
     check("server tab: missing local binaries do not stop the window",
           tab.s["command"].get().startswith("（") and "llama-server.exe" in tab.s["command"].get(), tab.s["command"].get())
-    check("window: remote-only setup opens on the OpenCode tab",
-          book.nametowidget(book.select()) == tool.opencode, book.select())
+    check("window: remote-only setup opens on the Remote tab",
+          book.nametowidget(book.select()) == tool.remote, book.select())
 
 check("server tab: lines of the server's output are understood", [app.log_line_of(raw) for raw in (
     b"0.00.159.723 I srv  llama_server: initializing ...\r\n", b"tick 1\rtick 2\r\n", b"plain\n", b"\r\n",
@@ -753,7 +760,8 @@ cx_tab.save()
 cx_tab.remove()
 check("codex tab: config.toml stays after removing the entries", os.path.exists(global_file) and tomllib.loads(read(global_file)) == {}, read(global_file))
 
-check("window: closing without a server of its own", tool.server.shutdown() and tool.server.closing.is_set())
+check("window: closing without a server of its own", tool.server.shutdown() and tool.server.closing.is_set()
+      and tool.remote.shutdown() and tool.remote.closing.is_set())
 tool.destroy()
 
 shutil.rmtree(folder, ignore_errors=True)

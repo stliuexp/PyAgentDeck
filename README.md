@@ -2,11 +2,12 @@
 
 A small Windows desktop GUI (Tkinter) for managing a local [llama.cpp](https://github.com/ggml-org/llama.cpp) server and connecting OpenCode and Codex to local or remote OpenAI-compatible inference APIs without editing config files by hand. The interface is in Chinese.
 
-Three tabs:
+Four tabs:
 
 | Tab | What it does |
 |---|---|
 | **llama.cpp 服务** | Starts and stops `llama-server` with a preset (1M / 512K / 256K / 128K context) or your own settings. Polls `/health` every 2 seconds and shows the state, model, context window, response time, process memory and free system memory. Shows the server's log. |
+| **远程服务** | Loads or unloads a model through Radiance's `/admin/fleet` and `/admin/models/:id/:action` API. With an optional restricted SSH key it can also start or stop the Radiance Docker container. |
 | **OpenCode** | Writes the server into `opencode.jsonc` (`providers.<id>` and the top-level `model`) with an optional Bearer API key, or removes it. |
 | **Codex** | Writes the server into a Codex profile file (`<profile>.config.toml`, used with `--profile <profile>`), or removes it. It stores an optional bearer token in the profile and turns off the OpenAI-hosted `web_search` tool, which an OpenAI-compatible server may not provide. |
 
@@ -22,7 +23,7 @@ It needs Python 3.11 or newer (for `tomllib`) with Tkinter. It was tested on Win
 
 ## What it expects next to it
 
-Only the **llama.cpp 服务** tab needs the files below. The OpenCode and Codex tabs work without a local build and can point at a remote server.
+Only the **llama.cpp 服务** tab needs the files below. The **远程服务**, OpenCode and Codex tabs work without a local build and can point at a remote server.
 
 - `serve.ps1` / `serve.cmd`: the scripts that start `llama-server`. The server tab asks `serve.ps1 -PrintCommand` for the executable and the arguments, so starting from the window runs exactly the same command as the command line.
 - `llama-cuda\<build>\llama-server.exe`: the llama.cpp build. The build list in the window comes from these folders.
@@ -50,7 +51,13 @@ codex --profile qwen4-local
 
 An OpenCode configuration written by the tool uses the v2 `providers` schema (`package: "@opencode/ai/providers/openai-compatible"` and `settings.baseURL`), as supported by OpenCode 2.6.4. Codex may warn that a custom model ID is missing from its bundled model catalog and that fallback metadata is being used; the connection still works, and the profile sets the context window and auto-compact limit explicitly.
 
-With no local `llama-cuda` build present, the window opens on the OpenCode tab so the configurable tabs are immediately available.
+With no local `llama-cuda` build present, the window opens on the **远程服务** tab; OpenCode and Codex remain one click away.
+
+### Remote model and container control
+
+The **远程服务** tab uses Radiance's native admin API for soft start/stop: `POST /admin/models/:id/load?wait=0` loads a model and `POST /admin/models/:id/unload` releases its VRAM. `GET /admin/fleet` supplies the model state, load progress, memory and queue counts polled by the window. No SSH or remote daemon is needed for this path.
+
+Unloading a model leaves the Radiance container and HTTP service running; the next inference request may load the model again on demand. To keep the service hard-stopped, enable the tab's optional SSH container control. It sends only `status`, `start` or `stop` over a dedicated key restricted by a remote forced command; there is no new listening port. See [docs/REMOTE_CONTROL.md](docs/REMOTE_CONTROL.md) for the two levels, the restricted key setup and troubleshooting.
 
 ## How the config files are edited
 
@@ -63,20 +70,27 @@ A server that was started from the window stops when the window closes.
 ```
 python -I -B -X utf8 scripts\test_llama_tools.py
 python -I -B -X utf8 scripts\test_remote_api.py
+python -I -B -X utf8 scripts\test_remote_control.py
 ```
 
-The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run. The remote API test uses a throwaway local HTTP server and dummy key to cover Bearer authentication, `max_model_len` context reading, API-key masking, remote provider readback, token removal, and the Codex profile settings. Local `llama-cuda` checks are skipped when no build is present.
+The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run. The remote API test uses a throwaway local HTTP server and dummy key to cover Bearer authentication, `max_model_len` context reading, API-key masking, remote provider readback, token removal, and the Codex profile settings. The remote control test uses a fake Radiance admin API and mocked SSH subprocess calls to cover model states, load/unload responses, SSH restrictions and the control-button rules. Local `llama-cuda` checks are skipped when no build is present.
 
 ## Layout
 
 ```
 gui\
-  llama_tools.py       the window and its three tabs
+  llama_tools.py       the window and its four tabs
   client_configs.py    reading, writing and removing the OpenCode and Codex entries
   jsonc.py             in-place editing of JSONC files
   toml_edit.py         in-place editing of TOML files
+  radiance_admin.py    Radiance /admin/fleet and model load/unload client
+  radiance_ssh.py      restricted SSH container actions
+  remote_profile.py    %APPDATA%\PyAgentDeck\remote.json settings
 scripts\test_llama_tools.py
 scripts\test_remote_api.py
+scripts\test_remote_control.py
+remote\radiance-control.sh   fixed remote SSH action script (not a daemon)
+docs\REMOTE_CONTROL.md       setup, API, states and troubleshooting
 serve.ps1, serve.cmd   start llama-server
 llama_tools.cmd        starts the window
 ```

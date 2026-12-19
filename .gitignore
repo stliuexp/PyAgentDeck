@@ -10,7 +10,14 @@
 !/gui/
 /gui/*
 !/gui/*.py
+!/docs/
+/docs/*
+!/docs/*.md
+!/remote/
+/remote/*
+!/remote/*.sh
 !/scripts/
 /scripts/*
 !/scripts/test_llama_tools.py
 !/scripts/test_remote_api.py
+!/scripts/test_remote_control.py

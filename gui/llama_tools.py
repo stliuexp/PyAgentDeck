@@ -1,7 +1,9 @@
-"""Tkinter app for the local Qwen4 setup, in three tabs.
+"""Tkinter app for the local Qwen4 setup and a remote Radiance service.
 
   * llama.cpp 服务: start the server with the settings serve.ps1 takes (context length, KV
     precision, MTP, ...), watch whether it answers, and read its log;
+  * 远程服务: load/unload a model through Radiance's admin API, optionally start/stop its Docker
+    container through a restricted SSH command;
   * OpenCode: write, update or remove the server in OpenCode's opencode.jsonc;
   * Codex: the same for Codex's config files.
 
@@ -20,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -31,6 +34,13 @@ from client_configs import (  # noqa: E402
     CODEX_DEFAULTS, OPENCODE_DEFAULTS, ConfigError, check_ids, codex_default_path, codex_profile,
     normalize_base, opencode_default_path, query_service, read_codex, read_opencode, remove_codex,
     remove_opencode, write_codex, write_opencode,
+)
+from radiance_admin import (  # noqa: E402
+    STATE_LABELS, RadianceClient, RadianceError, find_model, model_detail,
+)
+from radiance_ssh import SshDockerController, SshError, ssh_available  # noqa: E402
+from remote_profile import (  # noqa: E402
+    ProfileError, blank_profile, default_profile_path, load_profile, normalize_profile, save_profile, seed_profile,
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -455,6 +465,548 @@ class ConfigTab(ttk.Frame):
             return
         self.load()
         self.say("已移除%s" % what if removed else "配置里本来就没有%s" % what)
+
+
+# ---------------------------------------------------------------- remote Radiance service
+
+class RemoteTab(ttk.Frame):
+    """Load/unload a Radiance model through its admin API and optionally control its container."""
+
+    POLL_SECONDS = 2.0
+    SSH_POLL_SECONDS = 5.0
+
+    def __init__(self, master):
+        super().__init__(master, padding=12)
+        self.columnconfigure(0, weight=1)
+        self.profile_path = default_profile_path()
+        self.profile = None
+        self.generation = 0
+        self._snapshot = None
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self.events = queue.Queue()
+        self.closing = threading.Event()
+        self.busy = None
+        self.cooldown = False
+        self.fleet = None
+        self.http_error = None
+        self.ssh_state = None
+        self.ssh_error = None
+        self._build()
+        self._load_initial()
+        threading.Thread(target=self._watch_loop, daemon=True).start()
+        self.poll_id = self.after(150, self.drain)
+        self._render_status()
+        self._render_ssh_detail()
+        self._refresh_controls()
+
+    def _build(self):
+        self.vars = {
+            "base_url": tk.StringVar(),
+            "api_key": tk.StringVar(),
+            "model": tk.StringVar(),
+            "ssh_enabled": tk.BooleanVar(value=False),
+            "ssh_host": tk.StringVar(),
+            "ssh_port": tk.StringVar(value="22"),
+            "ssh_user": tk.StringVar(),
+            "ssh_key": tk.StringVar(),
+            "ssh_known": tk.StringVar(),
+        }
+        self.state_text = tk.StringVar(value="尚未连接")
+        self.detail_text = tk.StringVar()
+        self.ssh_detail = tk.StringVar(value="SSH 容器控制未启用")
+        self.action_text = tk.StringVar()
+
+        conn = ttk.LabelFrame(self, text="Radiance 管理连接", padding=10)
+        conn.grid(row=0, column=0, sticky="ew")
+        conn.columnconfigure(1, weight=1)
+        ttk.Label(conn, text="API 地址").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Entry(conn, textvariable=self.vars["base_url"]).grid(row=0, column=1, columnspan=3, sticky="ew", padx=8)
+        ttk.Label(conn, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(conn, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, columnspan=3, sticky="ew", padx=8)
+        ttk.Label(conn, text="模型 ID").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(conn, textvariable=self.vars["model"]).grid(row=2, column=1, columnspan=3, sticky="ew", padx=8)
+        bar = ttk.Frame(conn)
+        bar.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Button(bar, text="保存并连接", command=self.save_and_connect).pack(side="left")
+        ttk.Button(bar, text="立即刷新", command=self.refresh_now).pack(side="left", padx=(8, 0))
+
+        status = ttk.LabelFrame(self, text="模型状态（Radiance 原生管理接口）", padding=10)
+        status.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        status.columnconfigure(2, weight=1)
+        self.lamp = tk.Canvas(status, width=14, height=14, highlightthickness=0)
+        self.lamp.grid(row=0, column=0)
+        self.lamp.create_oval(2, 2, 12, 12, outline="", fill=GREY, tags="lamp")
+        ttk.Label(status, textvariable=self.state_text, font=("Segoe UI", 11, "bold")).grid(
+            row=0, column=1, sticky="w", padx=(4, 16))
+        self.load_button = ttk.Button(status, text="加载模型", command=self.load_model)
+        self.load_button.grid(row=0, column=3, padx=(8, 0))
+        self.unload_button = ttk.Button(status, text="卸载模型", command=self.unload_model)
+        self.unload_button.grid(row=0, column=4, padx=(8, 0))
+        ttk.Label(status, textvariable=self.detail_text, foreground="#333", justify="left",
+                  wraplength=900).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
+        ttk.Label(status, foreground="#555", justify="left", wraplength=900, text=(
+            "“卸载模型”会释放显存，但 Radiance 容器仍运行；下一次推理请求可能按需重新加载。"
+            "要保证保持停止，必须使用下方“停止容器”。")).grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 0))
+
+        ssh = ttk.LabelFrame(self, text="可选：SSH 容器硬启停（受限固定动作）", padding=10)
+        ssh.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        ssh.columnconfigure(1, weight=1)
+        ssh.columnconfigure(3, weight=1)
+        ssh.columnconfigure(5, weight=1)
+        ttk.Checkbutton(ssh, text="启用 SSH 容器控制（需要专用公钥和远端 /usr/local/sbin/pyagentdeck-radiance）",
+                        variable=self.vars["ssh_enabled"]).grid(row=0, column=0, columnspan=6, sticky="w")
+        ttk.Label(ssh, text="主机").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(ssh, textvariable=self.vars["ssh_host"]).grid(row=1, column=1, sticky="ew", padx=(6, 12))
+        ttk.Label(ssh, text="端口").grid(row=1, column=2, sticky="w")
+        ttk.Entry(ssh, textvariable=self.vars["ssh_port"], width=7).grid(row=1, column=3, sticky="w", padx=(6, 12))
+        ttk.Label(ssh, text="用户").grid(row=1, column=4, sticky="w")
+        ttk.Entry(ssh, textvariable=self.vars["ssh_user"]).grid(row=1, column=5, sticky="ew", padx=(6, 0))
+        ttk.Label(ssh, text="私钥路径").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(ssh, textvariable=self.vars["ssh_key"]).grid(row=2, column=1, columnspan=4, sticky="ew", padx=(6, 12))
+        ttk.Button(ssh, text="浏览…", command=self.browse_key).grid(row=2, column=5, sticky="w")
+        ttk.Label(ssh, text="known_hosts").grid(row=3, column=0, sticky="w", pady=3)
+        ttk.Entry(ssh, textvariable=self.vars["ssh_known"]).grid(row=3, column=1, columnspan=5, sticky="ew", padx=(6, 0))
+        self.ssh_buttons = ttk.Frame(ssh)
+        self.ssh_buttons.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        self.start_button = ttk.Button(self.ssh_buttons, text="启动容器", command=self.start_container)
+        self.start_button.pack(side="left")
+        self.stop_button = ttk.Button(self.ssh_buttons, text="停止容器", command=self.stop_container)
+        self.stop_button.pack(side="left", padx=(8, 0))
+        self.ssh_detail_label = ttk.Label(ssh, textvariable=self.ssh_detail, foreground="#555",
+                                          justify="left", wraplength=900)
+        self.ssh_detail_label.grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
+
+        self.action_label = ttk.Label(self, textvariable=self.action_text, foreground="#333",
+                                      justify="left", wraplength=900)
+        self.action_label.grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+    # -- profile
+
+    def _set_inputs(self, profile):
+        self.vars["base_url"].set(profile["base_url"])
+        self.vars["api_key"].set(profile["api_key"])
+        self.vars["model"].set(profile["model"])
+        ssh = profile["ssh"]
+        self.vars["ssh_enabled"].set(bool(ssh["enabled"]))
+        self.vars["ssh_host"].set(ssh["host"])
+        self.vars["ssh_port"].set(str(ssh["port"]))
+        self.vars["ssh_user"].set(ssh["user"])
+        self.vars["ssh_key"].set(ssh["key_path"])
+        self.vars["ssh_known"].set(ssh["known_hosts_path"])
+
+    def _load_initial(self):
+        try:
+            profile = load_profile(self.profile_path)
+            seeded = False
+            if profile is None and not os.environ.get("PYAGENTDECK_REMOTE_CONFIG"):
+                profile = seed_profile()
+                seeded = bool(profile["base_url"])
+            if profile is None:
+                profile = blank_profile()
+        except ProfileError as err:
+            self._say(str(err), error=True)
+            profile = blank_profile()
+        if profile["base_url"] and profile["model"]:
+            self._adopt(profile)
+            if seeded:
+                self._say("已从现有 OpenCode/Codex 配置预填；点“保存并连接”后固定保存。")
+        else:
+            self.profile = None
+            self._set_inputs(profile)
+
+    def _collect_profile(self):
+        base = normalize_base(self.vars["base_url"].get())
+        model = self.vars["model"].get().strip()
+        if not model or model.split() != [model] or "/" in model:
+            raise ConfigError("模型 ID 不能为空，也不能含斜杠或空格")
+        try:
+            port = int(self.vars["ssh_port"].get().strip())
+        except ValueError:
+            raise ConfigError("SSH 端口要填 1 到 65535 的整数") from None
+        if not 1 <= port <= 65535:
+            raise ConfigError("SSH 端口要填 1 到 65535 的整数")
+        enabled = bool(self.vars["ssh_enabled"].get())
+        host = self.vars["ssh_host"].get().strip()
+        if enabled and not host:
+            host = urllib.parse.urlsplit(base).hostname or ""
+            self.vars["ssh_host"].set(host)
+        return {
+            "base_url": base,
+            "api_key": self.vars["api_key"].get().strip(),
+            "model": model,
+            "ssh": {
+                "enabled": enabled,
+                "host": host,
+                "port": port,
+                "user": self.vars["ssh_user"].get().strip(),
+                "key_path": self.vars["ssh_key"].get().strip(),
+                "known_hosts_path": self.vars["ssh_known"].get().strip(),
+            },
+        }
+
+    def _adopt(self, profile):
+        profile = normalize_profile(profile)
+        self.profile = profile
+        self._set_inputs(profile)
+        self.generation += 1
+        self.busy = None
+        self.cooldown = False
+        self.fleet = None
+        self.http_error = None
+        self.ssh_state = None
+        self.ssh_error = None
+        with self._lock:
+            self._snapshot = ((self.generation, normalize_profile(profile))
+                              if profile["base_url"] and profile["model"] else None)
+        self._wake.set()
+        self._render_status()
+        self._render_ssh_detail()
+        self._refresh_controls()
+
+    def save_and_connect(self):
+        if self.busy:
+            self._say("远程操作进行中，请等待完成后再保存连接配置。", error=True)
+            return
+        try:
+            profile = self._collect_profile()
+            profile = save_profile(self.profile_path, profile)
+        except (ConfigError, ProfileError) as err:
+            self._say("没有保存：%s" % err, error=True)
+            return
+        self._adopt(profile)
+        self._say("配置已保存，正在连接…")
+        if profile["ssh"]["enabled"]:
+            ok, reason = ssh_available(profile["ssh"])
+            if not ok:
+                self.ssh_error = reason
+                self._render_ssh_detail()
+                self._say("配置已保存，但 SSH 暂不可用：%s" % reason, error=True)
+
+    def refresh_now(self):
+        if self.profile and self.profile["base_url"] and self.profile["model"]:
+            self._say("正在刷新服务状态…")
+            self._wake.set()
+        else:
+            self._say("请先填写 API 地址和模型 ID，然后保存并连接", error=True)
+
+    def browse_key(self):
+        chosen = filedialog.askopenfilename(parent=self, title="选择专用 SSH 私钥",
+                                            initialdir=os.path.dirname(self.vars["ssh_key"].get()) or None)
+        if chosen:
+            self.vars["ssh_key"].set(chosen)
+
+    # -- background work
+
+    def _watch_loop(self):
+        last_ssh = 0.0
+        seen_generation = None
+        while not self.closing.is_set():
+            with self._lock:
+                snap = self._snapshot
+            if snap:
+                generation, profile = snap
+                if generation != seen_generation:
+                    seen_generation = generation
+                    last_ssh = 0.0
+                client = RadianceClient(profile["base_url"], profile["api_key"])
+                try:
+                    fleet = client.fleet()
+                except RadianceError as err:
+                    self.events.put((generation, "fleet_error", err))
+                    if err.kind in ("network", "timeout") and profile["ssh"]["enabled"]:
+                        now = time.monotonic()
+                        if now - last_ssh >= self.SSH_POLL_SECONDS:
+                            last_ssh = now
+                            try:
+                                payload = SshDockerController(profile["ssh"]).status()
+                            except SshError as ssh_err:
+                                self.events.put((generation, "ssh_error", str(ssh_err)))
+                            else:
+                                self.events.put((generation, "ssh_status", payload))
+                else:
+                    last_ssh = 0.0
+                    self.events.put((generation, "fleet", fleet))
+            self._wake.wait(self.POLL_SECONDS)
+            self._wake.clear()
+
+    def _say(self, message, error=False):
+        self.action_text.set(message)
+        self.action_label.configure(foreground=RED if error else GREEN)
+
+    def drain(self):
+        try:
+            while True:
+                generation, kind, payload = self.events.get_nowait()
+                if generation != self.generation:
+                    continue
+                if kind == "fleet":
+                    self.fleet = payload
+                    self.http_error = None
+                    self.ssh_state = None
+                    self.ssh_error = None
+                    self.cooldown = False
+                elif kind == "fleet_error":
+                    self.fleet = None
+                    self.http_error = payload
+                    if payload.kind not in ("network", "timeout"):
+                        self.ssh_state = None
+                elif kind == "ssh_status":
+                    self.ssh_state = payload
+                    self.ssh_error = None
+                    self.cooldown = False
+                elif kind == "ssh_error":
+                    self.ssh_state = None
+                    self.ssh_error = payload
+                elif kind == "action_done":
+                    ok, message = payload
+                    self.busy = None
+                    self.cooldown = bool(ok)
+                    if ok:
+                        # Do not show the pre-action snapshot as if it were current.
+                        self.fleet = None
+                        self.http_error = None
+                        self.ssh_state = None
+                        self.ssh_error = None
+                    self._say(message, error=not ok)
+                    self._wake.set()
+        except queue.Empty:
+            pass
+        self._render_status()
+        self._render_ssh_detail()
+        self._refresh_controls()
+        if not self.closing.is_set():
+            self.after_cancel(self.poll_id)
+            self.poll_id = self.after(150, self.drain)
+
+    def _start_action(self, label, work, done_text):
+        if self.busy or not self.profile:
+            return
+        self.busy = label
+        self.cooldown = False
+        self._say(label)
+        self._render_status()
+        self._refresh_controls()
+        generation = self.generation
+        profile = normalize_profile(self.profile)
+
+        def runner():
+            try:
+                message = done_text(work(profile))
+            except Exception as err:  # noqa: BLE001 - report any action failure in the window
+                self.events.put((generation, "action_done", (False, str(err) or err.__class__.__name__)))
+            else:
+                self.events.put((generation, "action_done", (True, message)))
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    # -- actions
+
+    def load_model(self):
+        if self.busy or not self.profile:
+            return
+        model = self.profile["model"]
+
+        def work(profile):
+            return RadianceClient(profile["base_url"], profile["api_key"]).load_model(model)
+
+        def done(result):
+            state = result.get("state") if isinstance(result, dict) else None
+            return "已请求加载模型%s，等待服务就绪…" % ("（%s）" % state if state else "")
+
+        self._start_action("正在加载模型…", work, done)
+
+    def unload_model(self):
+        if self.busy or not self.profile:
+            return
+        row = self._model_row()
+        active = ""
+        if isinstance(row, dict):
+            active = "\n当前运行 %d 个、等待 %d 个请求。" % (
+                int(row.get("in_flight") or 0), int(row.get("waiting") or 0))
+        if not messagebox.askyesno(
+                "卸载模型",
+                "卸载会释放显存，并中断正在加载或等待中的请求。%s\n确定卸载 %s？"
+                % (active, self.profile["model"]), parent=self):
+            return
+        model = self.profile["model"]
+
+        def work(profile):
+            return RadianceClient(profile["base_url"], profile["api_key"]).unload_model(model)
+
+        def done(result):
+            state = result.get("state") if isinstance(result, dict) else None
+            if state in ("cold", "parked"):
+                return "模型已卸载，显存已释放。"
+            return "已请求卸载模型（%s），等待 Radiance 完成…" % (state or "处理中")
+
+        self._start_action("正在卸载模型…", work, done)
+
+    def start_container(self):
+        if self.busy or not self.profile:
+            return
+
+        def work(profile):
+            return SshDockerController(profile["ssh"]).start()
+
+        def done(result):
+            state = result.get("state") or "?"
+            return "容器已启动（%s），等待 API 和模型就绪…" % state
+
+        self._start_action("正在启动 radiance-qwen4 容器…", work, done)
+
+    def stop_container(self):
+        if self.busy or not self.profile:
+            return
+        if not messagebox.askyesno(
+                "停止容器",
+                "停止 radiance-qwen4 会中断所有推理请求，OpenCode 和 Codex 将暂时不可用。\n确定停止？",
+                parent=self):
+            return
+
+        def work(profile):
+            return SshDockerController(profile["ssh"]).stop()
+
+        def done(result):
+            return "容器已停止（%s）。" % (result.get("state") or "exited")
+
+        self._start_action("正在停止 radiance-qwen4 容器…", work, done)
+
+    # -- rendering
+
+    def _model_row(self):
+        if not isinstance(self.fleet, dict) or not self.profile:
+            return None
+        return find_model(self.fleet, self.profile["model"])
+
+    @staticmethod
+    def _container_text(payload):
+        if not isinstance(payload, dict):
+            return "未知"
+        state = str(payload.get("state") or "?")
+        labels = {"running": "运行中", "exited": "已停止", "created": "已创建未启动", "dead": "已停止（dead）",
+                  "restarting": "重启中", "paused": "已暂停", "not_found": "未创建", "removing": "移除中"}
+        text = labels.get(state, state)
+        health = payload.get("health")
+        if state == "running" and health not in (None, "none"):
+            text += " · 健康 " + str(health)
+        exit_code = payload.get("exit_code")
+        if state in ("exited", "dead") and exit_code not in (None, 0):
+            text += " · 退出码 %s" % exit_code
+        return text
+
+    def _render_status(self):
+        color = GREY
+        status = "尚未连接"
+        detail = ""
+        row = self._model_row()
+        profile = self.profile
+        if self.busy:
+            status = self.busy
+            color = AMBER
+            if isinstance(row, dict):
+                detail = model_detail(row, self.fleet)
+            elif self.http_error:
+                detail = str(self.http_error)
+        elif isinstance(self.fleet, dict) and profile:
+            if row is None:
+                ids = [str(m.get("id")) for m in self.fleet.get("models", []) if isinstance(m, dict) and m.get("id")]
+                status = "服务在线，但未找到模型 %s" % profile["model"]
+                color = AMBER
+                detail = "当前可用模型：" + ("、".join(ids) if ids else "（无）")
+            else:
+                state = str(row.get("state") or "?")
+                status = STATE_LABELS.get(state, "状态：%s" % state)
+                color = {"resident": GREEN, "loading": AMBER, "closing": AMBER, "failed": RED,
+                         "cold": GREY, "parked": GREY}.get(state, AMBER)
+                detail = model_detail(row, self.fleet)
+        elif self.http_error is not None:
+            err = self.http_error
+            if err.kind in ("auth", "not_found", "invalid", "http"):
+                status = {"auth": "认证失败", "not_found": "管理接口不可用", "invalid": "服务响应异常"}.get(
+                    err.kind, "远程服务错误")
+                color = RED
+                detail = str(err)
+            else:
+                ssh_state = (self.ssh_state or {}).get("state")
+                if ssh_state == "running":
+                    status, color = "容器运行中，但 API 不可达", RED
+                elif ssh_state in ("exited", "dead", "created", "paused"):
+                    status, color = "容器已停止" if ssh_state != "paused" else "容器已暂停", GREY
+                elif ssh_state == "restarting":
+                    status, color = "容器重启中", AMBER
+                elif ssh_state == "not_found":
+                    status, color = "容器不存在", RED
+                elif profile and profile["ssh"]["enabled"] and self.ssh_error:
+                    status, color = "无法连接远程服务", RED
+                else:
+                    status, color = "无法连接 API", GREY
+                detail = str(err)
+                if self.ssh_state:
+                    detail += "；容器状态：" + self._container_text(self.ssh_state)
+                elif self.ssh_error:
+                    detail += "；SSH：" + self.ssh_error
+        elif profile and profile["base_url"] and profile["model"]:
+            status = "正在检查服务状态…"
+            color = AMBER
+            detail = "等待 Radiance /admin/fleet 响应"
+        self.state_text.set(status)
+        self.detail_text.set(detail)
+        self.lamp.itemconfigure("lamp", fill=color)
+
+    def _render_ssh_detail(self):
+        profile = self.profile
+        if not profile or not profile["ssh"]["enabled"]:
+            self.ssh_detail.set("SSH 容器控制未启用；不影响模型的原生 API 启停。")
+            self.ssh_detail_label.configure(foreground="#555")
+            return
+        ok, reason = ssh_available(profile["ssh"])
+        if not ok:
+            self.ssh_detail.set("SSH 配置不完整：" + reason)
+            self.ssh_detail_label.configure(foreground=RED)
+        elif self.ssh_error:
+            self.ssh_detail.set("SSH：" + self.ssh_error)
+            self.ssh_detail_label.configure(foreground=RED)
+        elif self.ssh_state:
+            self.ssh_detail.set("容器：" + self._container_text(self.ssh_state))
+            self.ssh_detail_label.configure(foreground=GREEN if self.ssh_state.get("state") == "running" else AMBER)
+        elif self.fleet is not None:
+            self.ssh_detail.set("SSH：已配置（HTTP 在线，容器正在运行）")
+            self.ssh_detail_label.configure(foreground="#555")
+        else:
+            self.ssh_detail.set("SSH：等待状态查询")
+            self.ssh_detail_label.configure(foreground="#555")
+
+    def _refresh_controls(self):
+        busy = bool(self.busy or self.cooldown)
+        row = self._model_row()
+        state = row.get("state") if isinstance(row, dict) else None
+        model_ready = self.fleet is not None and row is not None and not busy
+        self.load_button.configure(state="normal" if model_ready and state in ("cold", "parked", "failed") else "disabled")
+        self.unload_button.configure(state="normal" if model_ready and state in (
+            "resident", "loading", "parked", "failed") else "disabled")
+        ssh_ready = False
+        if self.profile and self.profile["ssh"]["enabled"]:
+            ssh_ready, _reason = ssh_available(self.profile["ssh"])
+        ssh_usable = bool(ssh_ready and not busy)
+        ssh_state = (self.ssh_state or {}).get("state")
+        online = self.fleet is not None
+        running = online or ssh_state in ("running", "restarting")
+        stopped = ssh_state in ("exited", "created", "dead", "paused", "not_found")
+        self.start_button.configure(state="normal" if ssh_usable and stopped else "disabled")
+        self.stop_button.configure(state="normal" if ssh_usable and running else "disabled")
+
+    def shutdown(self):
+        if self.closing.is_set():
+            return True
+        self.closing.set()
+        self._wake.set()
+        try:
+            self.after_cancel(self.poll_id)
+        except Exception:  # noqa: BLE001 - the widget may already be destroyed
+            pass
+        return True
+
 
 class OpenCodeTab(ConfigTab):
     DEFAULTS = OPENCODE_DEFAULTS
@@ -937,16 +1489,19 @@ class Tool(tk.Tk):
         book = ttk.Notebook(self)
         book.pack(fill="both", expand=True)
         self.server = ServerTab(book)
+        self.remote = RemoteTab(book)
         self.opencode = OpenCodeTab(book)
         self.codex = CodexTab(book)
-        for tab, text in ((self.server, "llama.cpp 服务"), (self.opencode, "OpenCode"), (self.codex, "Codex")):
+        for tab, text in ((self.server, "llama.cpp 服务"), (self.remote, "远程服务"),
+                          (self.opencode, "OpenCode"), (self.codex, "Codex")):
             book.add(tab, text=text)
         if not self.server.builds:
-            book.select(self.opencode)  # a remote-only setup should open on its usable config
+            book.select(self.remote)  # a remote-only setup should open on remote control
         self.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
         if self.server.shutdown():
+            self.remote.shutdown()
             self.destroy()
 
 def main():
