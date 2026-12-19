@@ -15,9 +15,11 @@ from toml_edit import TomlDoc
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+OPENCODE_PACKAGE = "@opencode/ai/providers/openai-compatible"
 
 OPENCODE_DEFAULTS = {
     "base": "http://127.0.0.1:9931/v1",
+    "api_key": "",
     "provider": "llamacpp",
     "model": "qwen4-35b-a3b",
     "name": "Qwen4 35B A3B (local llama.cpp)",
@@ -28,6 +30,7 @@ OPENCODE_DEFAULTS = {
 }
 CODEX_DEFAULTS = {
     "base": "http://127.0.0.1:9931/v1",
+    "api_key": "",
     "provider": "llamacpp",
     "model": "qwen4-35b-a3b",
     "name": "llama.cpp (Qwen4 local)",
@@ -58,11 +61,21 @@ def check_ids(provider, model):
         raise ConfigError("provider ID 只能由字母、数字、下划线和连字符组成（Codex 用它作表名）")
 
 
-def query_service(base, timeout=3.0):
+def query_service(base, timeout=3.0, api_key=""):
     """(model ids, {model id: context window}) as <base>/models reports them."""
-    with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=timeout) as resp:
+    request = urllib.request.Request(base.rstrip("/") + "/models")
+    if api_key:
+        request.add_header("Authorization", "Bearer " + api_key.strip())
+    with urllib.request.urlopen(request, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))["data"]
-    return [m["id"] for m in data], {m["id"]: (m.get("meta") or {}).get("n_ctx") for m in data}
+    context = {}
+    for model in data:
+        meta = model.get("meta") if isinstance(model.get("meta"), dict) else {}
+        # llama.cpp puts n_ctx in meta; Radiance reports max_model_len at the top level.
+        window = meta.get("n_ctx") or model.get("max_model_len") or model.get("context_length")
+        if window:
+            context[model["id"]] = int(window)
+    return [m["id"] for m in data], context
 
 
 def save_text(text, path):
@@ -99,23 +112,25 @@ def opencode_default_path():
 
 
 def read_opencode(path):
-    """What the file says about a provider that points at this machine, or None if there is none.
-    When there are several, the one the default model line names comes first."""
+    """What the file says about a usable OpenAI-compatible provider, or None if there is none.
+    When there are several, the default model's provider and local servers come first."""
     doc = Doc.load(path)
     providers = _mapping(doc.plain(), "providers")
     default = doc.get(("model",))
 
-    def first_local(order):
+    def first_match(order):
         for pid in order:
-            entry = providers[pid]
-            if isinstance(entry, dict) and _is_local(_mapping(entry, "settings").get("baseURL", "")):
+            entry = providers.get(pid)
+            if isinstance(entry, dict) and _mapping(entry, "settings").get("baseURL"):
                 return pid, entry
         return None, None
 
     wanted = default.split("/")[0] if isinstance(default, str) and "/" in default else None
-    pid, entry = first_local([wanted]) if wanted in providers else (None, None)
-    if pid is None:
-        pid, entry = first_local(providers)
+    order = ([wanted] if wanted in providers else []) + [
+        pid for pid, entry in providers.items()
+        if _is_local(_mapping(entry, "settings").get("baseURL", ""))
+    ] + list(providers)
+    pid, entry = first_match(order)
     if pid is None:
         return None
     models = _mapping(entry, "models")
@@ -125,6 +140,7 @@ def read_opencode(path):
     thinking = _mapping(_mapping(model, "body"), "chat_template_kwargs").get("enable_thinking", True)
     return {
         "base": _mapping(entry, "settings").get("baseURL", ""),
+        "api_key": _mapping(entry, "settings").get("apiKey", "") or "",
         "provider": pid,
         "model": mid,
         "name": model.get("name", OPENCODE_DEFAULTS["name"]),
@@ -158,10 +174,16 @@ def write_opencode(path, cfg):
         model.pop("body", None)
     models[mid] = model
     entry = dict(old)
+    settings = dict(_mapping(old, "settings"), baseURL=cfg["base"])
+    api_key = cfg.get("api_key", "").strip()
+    if api_key:
+        settings["apiKey"] = api_key
+    else:
+        settings.pop("apiKey", None)
     entry.update({
-        "name": old.get("name", "llama.cpp (local)"),
-        "package": "@opencode/ai/providers/openai-compatible",
-        "settings": dict(_mapping(old, "settings"), baseURL=cfg["base"]),
+        "name": old.get("name", cfg["name"]),
+        "package": OPENCODE_PACKAGE,
+        "settings": settings,
         "models": models,
     })
     doc.set(("providers", pid), entry)
@@ -202,27 +224,30 @@ def codex_profile(path):
 
 
 def read_codex(path):
-    """What the file says about a provider that points at this machine, or None if there is none.
-    When there are several, the one model_provider names comes first."""
+    """What the file says about our OpenAI-compatible provider, or None if there is none.
+    The provider model_provider names and local servers come first."""
     doc = TomlDoc.load(path)
     providers = doc.get(("model_providers",))
     providers = providers if isinstance(providers, dict) else {}
     ours = doc.get(("model_provider",))
 
-    def first_local(order):
+    def first_match(order):
         for pid in order:
-            entry = providers[pid]
-            if isinstance(entry, dict) and _is_local(entry.get("base_url", "")):
+            entry = providers.get(pid)
+            if isinstance(entry, dict) and entry.get("base_url"):
                 return pid, entry
         return None, None
 
-    pid, entry = first_local([ours]) if isinstance(ours, str) else (None, None)
-    if pid is None:
-        pid, entry = first_local(providers)
+    order = ([ours] if isinstance(ours, str) and ours in providers else []) + [
+        pid for pid, entry in providers.items()
+        if isinstance(entry, dict) and _is_local(entry.get("base_url", ""))
+    ] + list(providers)
+    pid, entry = first_match(order)
     if pid is None:
         return None
     return {
         "base": entry.get("base_url", ""),
+        "api_key": entry.get("experimental_bearer_token", "") or "",
         "provider": pid,
         "name": entry.get("name", CODEX_DEFAULTS["name"]),
         "model": doc.get(("model",)) if ours == pid and doc.get(("model",)) else CODEX_DEFAULTS["model"],
@@ -246,7 +271,17 @@ def write_codex(path, cfg):
     doc.set_key("model_provider", cfg["provider"])
     doc.set_key("model_context_window", context)
     doc.set_key("model_auto_compact_token_limit", compact)
-    doc.set_table("model_providers." + cfg["provider"], {"name": cfg["name"], "base_url": cfg["base"]})
+    # Codex advertises its hosted web_search tool by default. Radiance serves
+    # function tools, not that OpenAI-hosted tool, so disable it in this profile.
+    doc.set_key("web_search", "disabled")
+    table = {"name": cfg["name"], "base_url": cfg["base"]}
+    api_key = cfg.get("api_key", "").strip()
+    if api_key:
+        table["experimental_bearer_token"] = api_key
+    doc.set_table("model_providers." + cfg["provider"], table)
+    table_name = "model_providers." + cfg["provider"]
+    if not api_key and doc.get((*table_name.split("."), "experimental_bearer_token")):
+        doc.delete_table_key(table_name, "experimental_bearer_token")
     save_text(doc.text, path)
 
 
@@ -265,6 +300,8 @@ def remove_codex(path, provider):
             changed = doc.delete_key("model") or changed
         for key in CODEX_LIMITS:
             changed = doc.delete_key(key) or changed
+        if doc.get(("web_search",)) == "disabled":
+            changed = doc.delete_key("web_search") or changed
     if not changed:
         return False
     if doc.plain() or os.path.basename(path) == "config.toml":

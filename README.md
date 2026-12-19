@@ -1,14 +1,14 @@
 # PyAgentDeck
 
-A small Windows desktop GUI (Tkinter) for a local [llama.cpp](https://github.com/ggml-org/llama.cpp) server: start and watch the server, and write its settings into OpenCode and Codex without editing config files by hand. The interface is in Chinese.
+A small Windows desktop GUI (Tkinter) for managing a local [llama.cpp](https://github.com/ggml-org/llama.cpp) server and connecting OpenCode and Codex to local or remote OpenAI-compatible inference APIs without editing config files by hand. The interface is in Chinese.
 
 Three tabs:
 
 | Tab | What it does |
 |---|---|
 | **llama.cpp 服务** | Starts and stops `llama-server` with a preset (1M / 512K / 256K / 128K context) or your own settings. Polls `/health` every 2 seconds and shows the state, model, context window, response time, process memory and free system memory. Shows the server's log. |
-| **OpenCode** | Writes the server into `opencode.jsonc` (`providers.<id>` and the top-level `model`), or removes it. |
-| **Codex** | Writes the server into a Codex profile file (`<profile>.config.toml`, used with `--profile <profile>`), or removes it. |
+| **OpenCode** | Writes the server into `opencode.jsonc` (`providers.<id>` and the top-level `model`) with an optional Bearer API key, or removes it. |
+| **Codex** | Writes the server into a Codex profile file (`<profile>.config.toml`, used with `--profile <profile>`), or removes it. It stores an optional bearer token in the profile and turns off the OpenAI-hosted `web_search` tool, which an OpenAI-compatible server may not provide. |
 
 ## Run it
 
@@ -18,9 +18,11 @@ Double-click `llama_tools.cmd`, or:
 python gui\llama_tools.py
 ```
 
-It needs Python 3.11 or newer (for `tomllib`) with Tkinter. It was tested on Windows 11 ARM64 with Python 3.12 and 3.13.
+It needs Python 3.11 or newer (for `tomllib`) with Tkinter. It was tested on Windows 11 with Python 3.13 against OpenCode 2.6.4 and Codex CLI 0.179.0.
 
 ## What it expects next to it
+
+Only the **llama.cpp 服务** tab needs the files below. The OpenCode and Codex tabs work without a local build and can point at a remote server.
 
 - `serve.ps1` / `serve.cmd`: the scripts that start `llama-server`. The server tab asks `serve.ps1 -PrintCommand` for the executable and the arguments, so starting from the window runs exactly the same command as the command line.
 - `llama-cuda\<build>\llama-server.exe`: the llama.cpp build. The build list in the window comes from these folders.
@@ -28,9 +30,31 @@ It needs Python 3.11 or newer (for `tomllib`) with Tkinter. It was tested on Win
 
 The presets in `gui/llama_tools.py` (`PRESETS`) hold settings and GPU memory figures that were measured on one machine (an NVIDIA RTX Spark with a 33 GiB CUDA budget). Adjust them for your own setup. The default server address (`http://127.0.0.1:9931/v1`) and the default model name (`qwen4-35b-a3b`) are set in `gui/client_configs.py`.
 
+## Remote API servers
+
+The OpenCode and Codex tabs work with a LAN or remote OpenAI-compatible server such as Radiance or llama.cpp. Enter its address (normally ending in `/v1`) and API Key, then use **测试连接** or **从服务读取** to query `/models` and read the model ID and context window. The base address is normalized to end in `/v1`.
+
+The context reader accepts llama.cpp's `data[].meta.n_ctx`, Radiance's `data[].max_model_len`, and a top-level `context_length`. For a protected API, the connection checks send `Authorization: Bearer <API Key>`.
+
+### What gets written
+
+- **OpenCode**: `providers.<provider>.settings.baseURL` and `settings.apiKey`, the model under `providers.<provider>.models`, and the top-level `model`. A remote provider is loaded back into the tab as well: the default model's provider is preferred, then local servers, then the first provider with a `baseURL`.
+- **Codex**: the top-level `model`, `model_provider`, `model_context_window` and `model_auto_compact_token_limit`, plus `[model_providers.<provider>]` with `base_url` and `experimental_bearer_token`. `web_search = "disabled"` is added because Radiance serves function tools but not Codex's OpenAI-hosted `web_search` tool.
+- Leaving **API Key** blank keeps the provider keyless and removes a previously saved key from that provider entry. The key is stored as plain text in the user's config files; it is masked in the GUI file preview.
+
+For example, an OpenAI-compatible server at `http://llm.example.test:8000/v1` with model `qwen4-35b-a3b` can be configured from both tabs. After saving the Codex tab, run that profile with:
+
+```powershell
+codex --profile qwen4-local
+```
+
+An OpenCode configuration written by the tool uses the v2 `providers` schema (`package: "@opencode/ai/providers/openai-compatible"` and `settings.baseURL`), as supported by OpenCode 2.6.4. Codex may warn that a custom model ID is missing from its bundled model catalog and that fallback metadata is being used; the connection still works, and the profile sets the context window and auto-compact limit explicitly.
+
+With no local `llama-cuda` build present, the window opens on the OpenCode tab so the configurable tabs are immediately available.
+
 ## How the config files are edited
 
-Only the entries for the local server are touched. Everything else in the file, including comments and layout, stays as it is. Before writing, the previous file is kept as a `.bak` copy. A file that does not parse is reported and left alone.
+Only the entries for the selected service and provider are touched. Everything else in the file, including comments and layout, stays as it is. Before writing, the previous file is kept as a `.bak` copy. A file that does not parse is reported and left alone. Clearing a saved API key removes the corresponding `apiKey` or `experimental_bearer_token` field, and removing a Codex provider also removes the top-level model settings and generated `web_search` setting.
 
 A server that was started from the window stops when the window closes.
 
@@ -38,9 +62,10 @@ A server that was started from the window stops when the window closes.
 
 ```
 python -I -B -X utf8 scripts\test_llama_tools.py
+python -I -B -X utf8 scripts\test_remote_api.py
 ```
 
-The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run.
+The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run. The remote API test uses a throwaway local HTTP server and dummy key to cover Bearer authentication, `max_model_len` context reading, API-key masking, remote provider readback, token removal, and the Codex profile settings. Local `llama-cuda` checks are skipped when no build is present.
 
 ## Layout
 
@@ -51,6 +76,7 @@ gui\
   jsonc.py             in-place editing of JSONC files
   toml_edit.py         in-place editing of TOML files
 scripts\test_llama_tools.py
+scripts\test_remote_api.py
 serve.ps1, serve.cmd   start llama-server
 llama_tools.cmd        starts the window
 ```

@@ -184,6 +184,26 @@ class TomlDoc:
         self._commit(self.text[:entry["start"]] + self.text[entry["end"]:], expected)
         return True
 
+    def delete_table_key(self, name, key):
+        """Removes a key from the table called name.  Returns False when there is none."""
+        expected = copy.deepcopy(self.plain())
+        node = expected
+        for part in name.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if not isinstance(node, dict) or key not in node:
+            return False
+        records = _scan(self.text)
+        header = _find(records, "table", name=name)
+        if header is None:
+            return False
+        end = self._table_end(records, header)
+        entry = _find(records, "key", section=name, key=key)
+        if entry is None or not header["end"] <= entry["start"] < end:
+            return False
+        del node[key]
+        self._commit(self.text[:entry["start"]] + self.text[entry["end"]:], expected)
+        return True
+
     def set_table(self, name, mapping):
         """Sets the keys of mapping in the table called name; the other keys of the table stay."""
         expected = copy.deepcopy(self.plain())

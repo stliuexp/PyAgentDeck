@@ -379,7 +379,7 @@ write_opencode(path, cfg)
 text = read(path)
 data = plain(text)
 check("new file: providers", data["providers"]["llamacpp"] == {
-    "name": "llama.cpp (local)", "package": "@opencode/ai/providers/openai-compatible",
+    "name": "Qwen4 35B A3B (local llama.cpp)", "package": "@opencode/ai/providers/openai-compatible",
     "settings": {"baseURL": "http://127.0.0.1:9931/v1"},
     "models": {"qwen4-35b-a3b": {
         "name": "Qwen4 35B A3B (local llama.cpp)",
@@ -479,7 +479,7 @@ write_codex(cpath, dict(CODEX_DEFAULTS))
 text = read(cpath)
 check("codex: profile file layout", text == (
     'model = "qwen4-35b-a3b"\nmodel_provider = "llamacpp"\nmodel_context_window = 1048576\n'
-    'model_auto_compact_token_limit = 800000\n\n[model_providers.llamacpp]\n'
+    'model_auto_compact_token_limit = 800000\nweb_search = "disabled"\n\n[model_providers.llamacpp]\n'
     'name = "llama.cpp (Qwen4 local)"\nbase_url = "http://127.0.0.1:9931/v1"\n'), repr(text))
 check("codex: read back", read_codex(cpath) == {k: v for k, v in CODEX_DEFAULTS.items() if k != "profile"}, read_codex(cpath))
 cfg = dict(CODEX_DEFAULTS, context=262144, compact=200000, base="http://127.0.0.1:9931", name="Local")
@@ -487,7 +487,7 @@ write_codex(cpath, cfg)
 check("codex: update", read_codex(cpath) == dict({k: v for k, v in cfg.items() if k != "profile"}, base="http://127.0.0.1:9931/v1"), read_codex(cpath))
 check("codex: update keeps the layout", read(cpath) == (
     'model = "qwen4-35b-a3b"\nmodel_provider = "llamacpp"\nmodel_context_window = 262144\n'
-    'model_auto_compact_token_limit = 200000\n\n[model_providers.llamacpp]\nname = "Local"\nbase_url = "http://127.0.0.1:9931/v1"\n'), repr(read(cpath)))
+    'model_auto_compact_token_limit = 200000\nweb_search = "disabled"\n\n[model_providers.llamacpp]\nname = "Local"\nbase_url = "http://127.0.0.1:9931/v1"\n'), repr(read(cpath)))
 check("codex: backup holds the previous version", "model_context_window = 1048576" in read(cpath + ".bak"))
 check("codex: profile name", codex_profile(cpath) == "qwen4-local" and codex_profile(os.path.join(folder, "config.toml")) == "")
 
@@ -542,55 +542,63 @@ book = tool.winfo_children()[0]
 check("window: three tabs", [book.tab(tab_id, "text") for tab_id in book.tabs()] == ["llama.cpp 服务", "OpenCode", "Codex"])
 
 tab = tool.server
+builds = app.available_builds()
 build = tab.s["build"].get()
-check("server tab: the newest build is chosen", build == max(app.available_builds()), build)
-check("server tab: starts on the 1M preset",
-      tab.s["preset"].get() == "1M 推荐" and tab.s["gpu"].get().startswith("28.6 GiB"), (tab.s["preset"].get(), tab.s["gpu"].get()))
-check("server tab: command for 1M", tab.s["command"].get() == (
-    'serve.cmd -Build %s -Ctx 1048576 -Port 9931 -KvType q8_0 -NoMtp -ExtraArgs "--n-cpu-moe 18 --batch-size 1024 --ubatch-size 1024"' % build),
-    tab.s["command"].get())
-check("server tab: 1M preset has MTP off", tab.s["mtp"].get() is False and tab.s["cpu_moe"].get() == "18")
-for name, wanted in (
-        ("512K 推荐", 'serve.cmd -Build %s -Ctx 524288 -Port 9931 -KvType q8_0 -ExtraArgs "--n-cpu-moe 8 --batch-size 2048 --ubatch-size 2048"'),
-        ("256K 推荐", "serve.cmd -Build %s -Ctx 262144 -Port 9931 -KvType f16"),
-        ("128K 默认", "serve.cmd -Build %s -Ctx 131072 -Port 9931 -KvType f16")):
-    tab.s["preset"].set(name)
-    tab.apply_preset()
-    check("server tab: preset %s fills the fields" % name,
-          tab.s["command"].get() == wanted % build and tab.s["mtp"].get() is True and tab.s["gpu"].get() == app.PRESETS[name]["gpu"],
-          (tab.s["command"].get(), tab.s["gpu"].get()))
-tab.s["ctx"].set("393216")
-check("server tab: own values show as custom", tab.s["preset"].get() == "自定义" and tab.s["gpu"].get().startswith("自定义"), tab.s["gpu"].get())
-tab.s["ctx"].set("131072")
-check("server tab: back on a known preset", tab.s["preset"].get() == "128K 默认", tab.s["preset"].get())
-tab.s["verbose"].set(True)
-check("server tab: the verbose flag shows in the command", tab.s["command"].get().endswith(" -LogVerbose"), tab.s["command"].get())
-tab.s["verbose"].set(False)
-tab.s["ctx"].set("abc")
-check("server tab: an incomplete number is named", tab.s["command"].get().startswith("（") and "整数" in tab.s["command"].get(), tab.s["command"].get())
-tab.s["ctx"].set("131072")
-tab.s["ubatch"].set("8192")
-check("server tab: ubatch above batch is refused", "ubatch" in tab.s["command"].get(), tab.s["command"].get())
-tab.s["ubatch"].set("2048")
-tab.s["port"].set("abc")
-check("server tab: a bad port stops the checks", tab.port == 0 and "端口" in tab.s["command"].get(), tab.s["command"].get())
-tab.s["port"].set("9931")
-check("server tab: the port is picked up", tab.port == 9931)
-settings = tab.settings()
-check("server tab: settings", settings == dict(build=build, ctx=131072, port=9931, kv="f16", mtp=True, cpu_moe=0,
-                                              batch=4096, ubatch=2048, verbose=False), settings)
-exe, args = app.resolve_command(app.serve_arguments(settings))
-check("server tab: the command comes from serve.ps1",
-      exe.endswith("\\llama-cuda\\%s\\llama-server.exe" % build) and os.path.exists(exe), exe)
-check("server tab: the context reaches the server command", args[args.index("--ctx-size") + 1] == "131072", args)
-check("server tab: MTP on means the draft flags", "--spec-type" in args and "draft-mtp" in args, args)
-exe, args = app.resolve_command(app.serve_arguments(dict(settings, kv="q8_0", mtp=False, cpu_moe=18, batch=1024, ubatch=1024, verbose=True)))
-check("server tab: KV type, no MTP, CPU layers and batch go through (the server takes the last value it is given)",
-      args.count("q8_0") == 4 and "--spec-type" not in args and args[args.index("--n-cpu-moe") + 1] == "18"
-      and ["--batch-size", "1024"] in (args[i:i + 2] for i in range(len(args)))
-      and ["--ubatch-size", "1024"] in (args[i:i + 2] for i in range(len(args))) and "-v" in args, args)
-err = catch(lambda: app.resolve_command(["-Build", "nope"]))
-check("server tab: a missing build is reported", isinstance(err, ConfigError) and "Missing" in str(err), err)
+if builds:
+    check("server tab: the newest build is chosen", build == max(builds), build)
+    check("server tab: starts on the 1M preset",
+          tab.s["preset"].get() == "1M 推荐" and tab.s["gpu"].get().startswith("28.6 GiB"), (tab.s["preset"].get(), tab.s["gpu"].get()))
+    check("server tab: command for 1M", tab.s["command"].get() == (
+        'serve.cmd -Build %s -Ctx 1048576 -Port 9931 -KvType q8_0 -NoMtp -ExtraArgs "--n-cpu-moe 18 --batch-size 1024 --ubatch-size 1024"' % build),
+        tab.s["command"].get())
+    check("server tab: 1M preset has MTP off", tab.s["mtp"].get() is False and tab.s["cpu_moe"].get() == "18")
+    for name, wanted in (
+            ("512K 推荐", 'serve.cmd -Build %s -Ctx 524288 -Port 9931 -KvType q8_0 -ExtraArgs "--n-cpu-moe 8 --batch-size 2048 --ubatch-size 2048"'),
+            ("256K 推荐", "serve.cmd -Build %s -Ctx 262144 -Port 9931 -KvType f16"),
+            ("128K 默认", "serve.cmd -Build %s -Ctx 131072 -Port 9931 -KvType f16")):
+        tab.s["preset"].set(name)
+        tab.apply_preset()
+        check("server tab: preset %s fills the fields" % name,
+              tab.s["command"].get() == wanted % build and tab.s["mtp"].get() is True and tab.s["gpu"].get() == app.PRESETS[name]["gpu"],
+              (tab.s["command"].get(), tab.s["gpu"].get()))
+    tab.s["ctx"].set("393216")
+    check("server tab: own values show as custom", tab.s["preset"].get() == "自定义" and tab.s["gpu"].get().startswith("自定义"), tab.s["gpu"].get())
+    tab.s["ctx"].set("131072")
+    check("server tab: back on a known preset", tab.s["preset"].get() == "128K 默认", tab.s["preset"].get())
+    tab.s["verbose"].set(True)
+    check("server tab: the verbose flag shows in the command", tab.s["command"].get().endswith(" -LogVerbose"), tab.s["command"].get())
+    tab.s["verbose"].set(False)
+    tab.s["ctx"].set("abc")
+    check("server tab: an incomplete number is named", tab.s["command"].get().startswith("（") and "整数" in tab.s["command"].get(), tab.s["command"].get())
+    tab.s["ctx"].set("131072")
+    tab.s["ubatch"].set("8192")
+    check("server tab: ubatch above batch is refused", "ubatch" in tab.s["command"].get(), tab.s["command"].get())
+    tab.s["ubatch"].set("2048")
+    tab.s["port"].set("abc")
+    check("server tab: a bad port stops the checks", tab.port == 0 and "端口" in tab.s["command"].get(), tab.s["command"].get())
+    tab.s["port"].set("9931")
+    check("server tab: the port is picked up", tab.port == 9931)
+    settings = tab.settings()
+    check("server tab: settings", settings == dict(build=build, ctx=131072, port=9931, kv="f16", mtp=True, cpu_moe=0,
+                                                  batch=4096, ubatch=2048, verbose=False), settings)
+    exe, args = app.resolve_command(app.serve_arguments(settings))
+    check("server tab: the command comes from serve.ps1",
+          exe.endswith("\\llama-cuda\\%s\\llama-server.exe" % build) and os.path.exists(exe), exe)
+    check("server tab: the context reaches the server command", args[args.index("--ctx-size") + 1] == "131072", args)
+    check("server tab: MTP on means the draft flags", "--spec-type" in args and "draft-mtp" in args, args)
+    exe, args = app.resolve_command(app.serve_arguments(dict(settings, kv="q8_0", mtp=False, cpu_moe=18, batch=1024, ubatch=1024, verbose=True)))
+    check("server tab: KV type, no MTP, CPU layers and batch go through (the server takes the last value it is given)",
+          args.count("q8_0") == 4 and "--spec-type" not in args and args[args.index("--n-cpu-moe") + 1] == "18"
+          and ["--batch-size", "1024"] in (args[i:i + 2] for i in range(len(args)))
+          and ["--ubatch-size", "1024"] in (args[i:i + 2] for i in range(len(args))) and "-v" in args, args)
+    err = catch(lambda: app.resolve_command(["-Build", "nope"]))
+    check("server tab: a missing build is reported", isinstance(err, ConfigError) and "Missing" in str(err), err)
+else:
+    print("skip local llama.cpp checks: no llama-cuda build in this checkout")
+    check("server tab: missing local binaries do not stop the window",
+          tab.s["command"].get().startswith("（") and "llama-server.exe" in tab.s["command"].get(), tab.s["command"].get())
+    check("window: remote-only setup opens on the OpenCode tab",
+          book.nametowidget(book.select()) == tool.opencode, book.select())
 
 check("server tab: lines of the server's output are understood", [app.log_line_of(raw) for raw in (
     b"0.00.159.723 I srv  llama_server: initializing ...\r\n", b"tick 1\rtick 2\r\n", b"plain\n", b"\r\n",
@@ -657,7 +665,7 @@ window_path = os.path.join(folder, "gui", "opencode.jsonc")
 oc_tab.path.set(window_path)
 oc_tab.load()
 check("opencode tab: starts with the defaults", oc_tab.vars["base"].get() == OPENCODE_DEFAULTS["base"] and oc_tab.vars["default"].get() is True)
-check("opencode tab: says the file is new", "还没有本机服务" in oc_tab.status.get(), oc_tab.status.get())
+check("opencode tab: says the file is new", "还没有此服务" in oc_tab.status.get(), oc_tab.status.get())
 check("opencode tab: the new file is announced below", "还不存在" in oc_tab.file_view.get("1.0", "end"), oc_tab.file_view.get("1.0", "end"))
 
 oc_tab.vars["context"].set("262144")
@@ -708,7 +716,7 @@ cfile = os.path.join(folder, "gui", "qwen4-local.config.toml")
 cx_tab.path.set(cfile)
 cx_tab.load()
 check("codex tab: starts with the defaults", cx_tab.vars["base"].get() == CODEX_DEFAULTS["base"] and cx_tab.vars["compact"].get() == "800000")
-check("codex tab: says the file is new", "还没有本机服务" in cx_tab.status.get(), cx_tab.status.get())
+check("codex tab: says the file is new", "还没有此服务" in cx_tab.status.get(), cx_tab.status.get())
 
 cx_tab.vars["context"].set("262144")
 cx_tab.save()

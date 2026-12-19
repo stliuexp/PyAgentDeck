@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -221,8 +222,11 @@ def elapsed(seconds):
 
 def why(err):
     """A failed connection in one line."""
-    if getattr(err, "code", None):
-        return "HTTP %s（地址要以 /v1 结尾）" % err.code
+    code = getattr(err, "code", None)
+    if code in (401, 403):
+        return "HTTP %s（API Key 不正确或缺失）" % code
+    if code:
+        return "HTTP %s（地址要以 /v1 结尾）" % code
     return str(getattr(err, "reason", None) or err)
 
 def watched(stop, work, period):
@@ -255,7 +259,8 @@ class ConfigTab(ttk.Frame):
         self.conn = tk.StringVar(value="")
         self.status = tk.StringVar(value="")
         self.hint = tk.StringVar(value="")
-        self.vars = {"base": tk.StringVar(value=self.DEFAULTS["base"])}
+        self.vars = {"base": tk.StringVar(value=self.DEFAULTS["base"]),
+                     "api_key": tk.StringVar(value=self.DEFAULTS.get("api_key", ""))}
         self.columnconfigure(0, weight=1)
         self.rowconfigure(4, weight=1)
 
@@ -269,14 +274,17 @@ class ConfigTab(ttk.Frame):
         ttk.Label(self, textvariable=self.hint, foreground="#555", justify="left", wraplength=880).grid(
             row=1, column=0, sticky="w", pady=(6, 0))
 
-        service = ttk.LabelFrame(self, text="本机 llama.cpp 服务", padding=10)
+        service = ttk.LabelFrame(self, text="推理服务（OpenAI 兼容）", padding=10)
         service.grid(row=2, column=0, sticky="ew", pady=(10, 8))
         service.columnconfigure(1, weight=1)
         ttk.Label(service, text="API 地址").grid(row=0, column=0, sticky="w", pady=3)
         ttk.Entry(service, textvariable=self.vars["base"]).grid(row=0, column=1, sticky="ew", padx=8)
         ttk.Button(service, text="测试连接", command=self.test).grid(row=0, column=2)
         ttk.Button(service, text="从服务读取", command=self.fetch).grid(row=0, column=3, padx=(8, 0))
-        ttk.Label(service, textvariable=self.conn, foreground="#555").grid(row=1, column=1, columnspan=3, sticky="w")
+        ttk.Label(service, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(service, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, sticky="ew", padx=8)
+        ttk.Label(service, text="留空表示服务不需要认证", foreground="#555").grid(row=1, column=2, columnspan=2, sticky="w")
+        ttk.Label(service, textvariable=self.conn, foreground="#555").grid(row=2, column=1, columnspan=3, sticky="w")
 
         self.form = ttk.LabelFrame(self, text="写进文件的内容", padding=10)
         self.form.grid(row=3, column=0, sticky="ew")
@@ -341,6 +349,9 @@ class ConfigTab(ttk.Frame):
                 shown = fh.read()
         except OSError:
             shown = "（文件还不存在。点“写入 / 更新配置”会创建它。）"
+        secret = self.vars["api_key"].get().strip()
+        if secret:
+            shown = shown.replace(secret, "•" * 24)
         self.file_view.configure(state="normal")
         self.file_view.delete("1.0", "end")
         self.file_view.insert("1.0", shown)
@@ -360,6 +371,7 @@ class ConfigTab(ttk.Frame):
         for key, var in self.vars.items():
             if isinstance(var, tk.BooleanVar):
                 cfg[key] = var.get()
+        cfg["api_key"] = self.vars["api_key"].get().strip()
         cfg["base"] = normalize_base(self.vars["base"].get())
         self.vars["base"].set(cfg["base"])  # the address the way it is written to the file
         return cfg
@@ -367,7 +379,7 @@ class ConfigTab(ttk.Frame):
     def query(self):
         base = normalize_base(self.vars["base"].get())
         self.vars["base"].set(base)
-        return query_service(base)
+        return query_service(base, api_key=self.vars["api_key"].get().strip())
 
     def describe(self):
         return " providers.%s 下的模型 %s" % (self.vars["provider"].get().strip(), self.vars["model"].get().strip())
@@ -395,7 +407,7 @@ class ConfigTab(ttk.Frame):
             value = (found or self.DEFAULTS)[key]
             var.set(bool(value) if isinstance(var, tk.BooleanVar) else str(value))
         self.show_text()
-        self.say("已载入：文件里有本机服务的配置" if found else "已载入：文件里还没有本机服务，显示的是默认值")
+        self.say("已载入：文件里已有此服务的配置" if found else "已载入：文件里还没有此服务，显示的是默认值")
 
     def test(self):
         try:
@@ -919,7 +931,7 @@ class ServerTab(ttk.Frame):
 class Tool(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Qwen4 本地工具")
+        self.title("PyAgentDeck — Qwen4 推理工具")
         self.geometry("1000x840")
         self.minsize(880, 700)
         book = ttk.Notebook(self)
@@ -929,6 +941,8 @@ class Tool(tk.Tk):
         self.codex = CodexTab(book)
         for tab, text in ((self.server, "llama.cpp 服务"), (self.opencode, "OpenCode"), (self.codex, "Codex")):
             book.add(tab, text=text)
+        if not self.server.builds:
+            book.select(self.opencode)  # a remote-only setup should open on its usable config
         self.protocol("WM_DELETE_WINDOW", self.close)
 
     def close(self):
