@@ -7,6 +7,8 @@ the result still parses to what was intended.
 import copy
 import json
 
+from i18n import tr
+
 
 class ConfigError(Exception):
     """Something in the form or in the file that the user has to fix."""
@@ -87,7 +89,7 @@ class _Parser:
         node = self.value()
         self.skip()
         if self.i != self.n:
-            raise JsoncError("文件在偏移 %d 处有多余的内容" % self.i)
+            raise JsoncError(tr("Unexpected content in the file at offset %d") % self.i)
         return node
 
     def string(self):
@@ -96,14 +98,14 @@ class _Parser:
         while self.i < self.n and self.t[self.i] != '"':
             self.i += 2 if self.t[self.i] == "\\" else 1
         if self.i >= self.n:
-            raise JsoncError("偏移 %d 处的字符串没有结束" % start)
+            raise JsoncError(tr("String starting at offset %d is not closed") % start)
         self.i += 1
         return json.loads(self.t[start:self.i])
 
     def value(self):
         self.skip()
         if self.i >= self.n:
-            raise JsoncError("文件在中间就结束了")
+            raise JsoncError(tr("The file ended unexpectedly"))
         start, c = self.i, self.t[self.i]
         if c == "{":
             return self.object()
@@ -118,7 +120,7 @@ class _Parser:
         try:
             py = json.loads(self.t[start:end])
         except ValueError as err:
-            raise JsoncError("偏移 %d 处无法解析：%s" % (start, err))
+            raise JsoncError(tr("Could not parse at offset %d: %s") % (start, err))
         self.i = end
         return {"value": py, "span": [start, end]}
 
@@ -129,7 +131,7 @@ class _Parser:
         while True:
             self.skip()
             if self.i >= self.n:
-                raise JsoncError("偏移 %d 处的数组没有结束" % start)
+                raise JsoncError(tr("Array starting at offset %d is not closed") % start)
             if self.t[self.i] == "]":
                 self.i += 1
                 return {"value": items, "span": [start, self.i]}
@@ -145,7 +147,7 @@ class _Parser:
         while True:
             self.skip()
             if self.i >= self.n:
-                raise JsoncError("偏移 %d 处的对象没有结束" % start)
+                raise JsoncError(tr("Object starting at offset %d is not closed") % start)
             if self.t[self.i] == "}":
                 self.i += 1
                 return {"value": {k: members[k]["value"]["value"] for k in order},
@@ -154,7 +156,7 @@ class _Parser:
             key = self.string()
             self.skip()
             if self.i >= self.n or self.t[self.i] != ":":
-                raise JsoncError("偏移 %d 处的 %r 后面缺少冒号" % (first, key))
+                raise JsoncError(tr("Missing colon at offset %d after key %r") % (first, key))
             self.i += 1
             value = self.value()
             self.skip()
@@ -185,7 +187,7 @@ class Doc:
             text = ""
         doc = cls(text)
         if not isinstance(doc.plain(), dict):
-            raise JsoncError("文件最外层必须是一个对象，也就是 { … }")
+            raise JsoncError(tr("The top-level value must be an object, e.g. { ... }"))
         return doc
 
     def plain(self):
@@ -206,7 +208,7 @@ class Doc:
         for depth in range(1, len(path)):
             parent = self._walk(text, path[:depth - 1])
             if parent is None:
-                raise JsoncError("无法在 %s 下写入" % (".".join(path[:depth - 1]) or "文件最外层"))
+                raise JsoncError(tr("Cannot write under %s") % (".".join(path[:depth - 1]) or tr("the top level")))
             key = path[depth - 1]
             member = parent["members"].get(key)
             if member is None:
@@ -215,7 +217,7 @@ class Doc:
                 text = self._replace(text, parent, key, {})
         parent = self._walk(text, path[:-1])
         if parent is None:
-            raise JsoncError("无法在 %s 下写入" % (".".join(path[:-1]) or "文件最外层"))
+            raise JsoncError(tr("Cannot write under %s") % (".".join(path[:-1]) or tr("the top level")))
         if path[-1] in parent["members"]:
             text = self._replace(text, parent, path[-1], value)
         else:

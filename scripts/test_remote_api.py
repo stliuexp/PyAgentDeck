@@ -13,6 +13,8 @@ import tomllib
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+os.environ["PYAGENTDECK_LANGUAGE"] = "zh_CN"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gui"))
 

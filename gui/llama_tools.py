@@ -1,8 +1,8 @@
 """Tkinter app for the local Qwen4 setup and a remote Radiance service.
 
-  * llama.cpp 服务: start the server with the settings serve.ps1 takes (context length, KV
+  * llama.cpp server: start the server with the settings serve.ps1 takes (context length, KV
     precision, MTP, ...), watch whether it answers, and read its log;
-  * 远程服务: load/unload a model through Radiance's admin API, optionally start/stop its Docker
+  * Remote service: load/unload a model through Radiance's admin API, optionally start/stop its Docker
     container through a restricted SSH command;
   * OpenCode: write, update or remove the server in OpenCode's opencode.jsonc;
   * Codex: the same for Codex's config files.
@@ -35,6 +35,8 @@ from client_configs import (  # noqa: E402
     normalize_base, opencode_default_path, query_service, read_codex, read_opencode, remove_codex,
     remove_opencode, write_codex, write_opencode,
 )
+import i18n  # noqa: E402
+from i18n import tr  # noqa: E402
 from radiance_admin import (  # noqa: E402
     STATE_LABELS, RadianceClient, RadianceError, find_model, model_detail,
 )
@@ -97,11 +99,11 @@ def resolve_command(args):
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(ROOT, "serve.ps1"),
              *args, "-PrintCommand"], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as err:
-        raise ConfigError("无法运行 serve.ps1：%s" % err)
+        raise ConfigError(tr("Could not run serve.ps1: %s") % err)
     lines = out.stdout.decode("utf-8", "replace").strip().splitlines()
     if out.returncode != 0 or not lines:
         first = next((line.strip() for line in out.stderr.decode("utf-8", "replace").splitlines() if line.strip()), "")
-        raise ConfigError(first or "serve.ps1 没有给出要运行的命令")
+        raise ConfigError(first or tr("serve.ps1 did not return a command to run"))
     command = json.loads(lines[-1])
     return command["exe"], [str(arg) for arg in command["args"]]
 
@@ -234,9 +236,9 @@ def why(err):
     """A failed connection in one line."""
     code = getattr(err, "code", None)
     if code in (401, 403):
-        return "HTTP %s（API Key 不正确或缺失）" % code
+        return tr("HTTP %s (wrong or missing API Key)") % code
     if code:
-        return "HTTP %s（地址要以 /v1 结尾）" % code
+        return tr("HTTP %s (address must end with /v1)") % code
     return str(getattr(err, "reason", None) or err)
 
 def watched(stop, work, period):
@@ -277,32 +279,32 @@ class ConfigTab(ttk.Frame):
         top = ttk.Frame(self)
         top.grid(row=0, column=0, sticky="ew")
         top.columnconfigure(1, weight=1)
-        ttk.Label(top, text="配置文件").grid(row=0, column=0, sticky="w")
+        ttk.Label(top, text=tr("Configuration file")).grid(row=0, column=0, sticky="w")
         ttk.Entry(top, textvariable=self.path).grid(row=0, column=1, sticky="ew", padx=8)
-        ttk.Button(top, text="浏览…", command=self.browse).grid(row=0, column=2)
-        ttk.Button(top, text="重新载入", command=self.load).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(top, text=tr("Browse…"), command=self.browse).grid(row=0, column=2)
+        ttk.Button(top, text=tr("Reload"), command=self.load).grid(row=0, column=3, padx=(8, 0))
         ttk.Label(self, textvariable=self.hint, foreground="#555", justify="left", wraplength=880).grid(
             row=1, column=0, sticky="w", pady=(6, 0))
 
-        service = ttk.LabelFrame(self, text="推理服务（OpenAI 兼容）", padding=10)
+        service = ttk.LabelFrame(self, text=tr("Inference service (OpenAI-compatible)"), padding=10)
         service.grid(row=2, column=0, sticky="ew", pady=(10, 8))
         service.columnconfigure(1, weight=1)
-        ttk.Label(service, text="API 地址").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Label(service, text=tr("API address")).grid(row=0, column=0, sticky="w", pady=3)
         ttk.Entry(service, textvariable=self.vars["base"]).grid(row=0, column=1, sticky="ew", padx=8)
-        ttk.Button(service, text="测试连接", command=self.test).grid(row=0, column=2)
-        ttk.Button(service, text="从服务读取", command=self.fetch).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(service, text=tr("Test connection"), command=self.test).grid(row=0, column=2)
+        ttk.Button(service, text=tr("Fetch from service"), command=self.fetch).grid(row=0, column=3, padx=(8, 0))
         ttk.Label(service, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(service, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, sticky="ew", padx=8)
-        ttk.Label(service, text="留空表示服务不需要认证", foreground="#555").grid(row=1, column=2, columnspan=2, sticky="w")
+        ttk.Label(service, text=tr("Leave blank if the service needs no authentication"), foreground="#555").grid(row=1, column=2, columnspan=2, sticky="w")
         ttk.Label(service, textvariable=self.conn, foreground="#555").grid(row=2, column=1, columnspan=3, sticky="w")
 
-        self.form = ttk.LabelFrame(self, text="写进文件的内容", padding=10)
+        self.form = ttk.LabelFrame(self, text=tr("Values written to the file"), padding=10)
         self.form.grid(row=3, column=0, sticky="ew")
         self.form.columnconfigure(1, weight=3)
         self.form.columnconfigure(3, weight=2)
         self.build_form()
 
-        files = ttk.LabelFrame(self, text="文件内容", padding=6)
+        files = ttk.LabelFrame(self, text=tr("File contents"), padding=6)
         files.grid(row=4, column=0, sticky="nsew", pady=(8, 0))
         files.columnconfigure(0, weight=1)
         files.rowconfigure(0, weight=1)
@@ -333,8 +335,8 @@ class ConfigTab(ttk.Frame):
             row=row, column=column, columnspan=2, sticky="w", pady=(8, 0))
 
     def actions(self, row):
-        ttk.Button(self.form, text="写入 / 更新配置", command=self.save).grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 4))
-        ttk.Button(self.form, text="从配置中移除", command=self.remove).grid(row=row, column=2, columnspan=2, sticky="w", pady=(12, 4))
+        ttk.Button(self.form, text=tr("Write / update config"), command=self.save).grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 4))
+        ttk.Button(self.form, text=tr("Remove from config"), command=self.remove).grid(row=row, column=2, columnspan=2, sticky="w", pady=(12, 4))
         self.status_label = ttk.Label(self.form, textvariable=self.status)
         self.status_label.grid(row=row + 1, column=0, columnspan=5, sticky="w")
 
@@ -349,7 +351,12 @@ class ConfigTab(ttk.Frame):
         self.status_label.configure(foreground=RED if error else GREEN)
 
     def hint_text(self, path):
-        return self.HINT
+        return tr(self.HINT)
+
+    def retranslate(self):
+        self.hint.set(self.hint_text(self.file()))
+        self.status.set("")
+        self.conn.set("")
 
     def show_text(self):
         path = self.file()
@@ -358,7 +365,7 @@ class ConfigTab(ttk.Frame):
             with open(path, encoding="utf-8-sig") as fh:
                 shown = fh.read()
         except OSError:
-            shown = "（文件还不存在。点“写入 / 更新配置”会创建它。）"
+            shown = tr("(File does not exist yet. Click Write / update config to create it.)")
         secret = self.vars["api_key"].get().strip()
         if secret:
             shown = shown.replace(secret, "•" * 24)
@@ -372,12 +379,13 @@ class ConfigTab(ttk.Frame):
         check_ids(provider, model)
         cfg = {"provider": provider, "model": model, "name": self.vars["name"].get().strip() or model}
         for key, label in self.NUMBERS:
+            label = tr(label)
             try:
                 cfg[key] = int(self.vars[key].get().strip())
             except ValueError:
-                raise ConfigError("%s要填整数" % label)
+                raise ConfigError(tr("%s must be an integer") % label)
             if cfg[key] <= 0:
-                raise ConfigError("%s要大于 0" % label)
+                raise ConfigError(tr("%s must be greater than 0") % label)
         for key, var in self.vars.items():
             if isinstance(var, tk.BooleanVar):
                 cfg[key] = var.get()
@@ -392,15 +400,15 @@ class ConfigTab(ttk.Frame):
         return query_service(base, api_key=self.vars["api_key"].get().strip())
 
     def describe(self):
-        return " providers.%s 下的模型 %s" % (self.vars["provider"].get().strip(), self.vars["model"].get().strip())
+        return tr(" model under providers.%s: %s") % (self.vars["provider"].get().strip(), self.vars["model"].get().strip())
 
     # -- buttons
 
     def browse(self):
         chosen = filedialog.asksaveasfilename(
-            parent=self, title="选择配置文件", defaultextension=self.EXT,
+            parent=self, title=tr("Choose configuration file"), defaultextension=self.EXT,
             initialfile=os.path.basename(self.file()), initialdir=os.path.dirname(self.file()) or None,
-            filetypes=self.FILETYPES, confirmoverwrite=False)
+            filetypes=[(tr(label), pattern) for label, pattern in self.FILETYPES], confirmoverwrite=False)
         if chosen:
             self.path.set(chosen)
             self.load()
@@ -411,27 +419,27 @@ class ConfigTab(ttk.Frame):
             found = self.read(self.file())
         except (ConfigError, OSError) as err:
             self.show_text()
-            self.say("读取失败：%s" % err, error=True)
+            self.say(tr("Load failed: %s") % err, error=True)
             return
         for key, var in self.vars.items():
             value = (found or self.DEFAULTS)[key]
             var.set(bool(value) if isinstance(var, tk.BooleanVar) else str(value))
         self.show_text()
-        self.say("已载入：文件里已有此服务的配置" if found else "已载入：文件里还没有此服务，显示的是默认值")
+        self.say(tr("Loaded the service configuration from the file") if found else tr("Loaded: this service is not in the file yet; showing defaults"))
 
     def test(self):
         try:
             ids, _ = self.query()
         except (ConfigError, OSError, ValueError) as err:
-            self.conn.set("连不上：%s" % why(err))
+            self.conn.set(tr("Cannot connect: %s") % why(err))
             return
-        self.conn.set("服务在线，模型：" + "、".join(ids))
+        self.conn.set(tr("Service online; models: ") + tr(", ").join(ids))
 
     def fetch(self):
         try:
             ids, ctx = self.query()
         except (ConfigError, OSError, ValueError) as err:
-            self.conn.set("连不上：%s" % why(err))
+            self.conn.set(tr("Cannot connect: %s") % why(err))
             return
         if self.vars["model"].get().strip() not in ids:
             self.vars["model"].set(ids[0])
@@ -439,7 +447,7 @@ class ConfigTab(ttk.Frame):
         if window:
             self.vars["context"].set(str(window))
             self.fetched(window)
-        self.conn.set("已读取：模型 %s，上下文窗口 %s" % (self.vars["model"].get(), window or "未知"))
+        self.conn.set(tr("Fetched: model %s, context window %s") % (self.vars["model"].get(), window or tr("Unknown")))
 
     def fetched(self, window):
         pass
@@ -449,22 +457,22 @@ class ConfigTab(ttk.Frame):
             cfg = self.collect()
             self.write(self.file(), cfg)
         except (ConfigError, OSError) as err:
-            messagebox.showerror("没有写入", str(err), parent=self)
+            messagebox.showerror(tr("Nothing written"), str(err), parent=self)
             return
         self.load()
-        self.say(self.DONE % dict(provider=cfg["provider"], model=cfg["model"]))
+        self.say(tr(self.DONE) % dict(provider=cfg["provider"], model=cfg["model"]))
 
     def remove(self):
         what = self.describe()
-        if not messagebox.askyesno("移除", "从配置里删掉%s？\n文件里其他内容不变。" % what, parent=self):
+        if not messagebox.askyesno(tr("Remove"), tr("Remove %s from the config?\nOther content in the file stays unchanged.") % what, parent=self):
             return
         try:
             removed = self.remove_entry(self.file(), self.vars["provider"].get().strip(), self.vars["model"].get().strip())
         except (ConfigError, OSError) as err:
-            messagebox.showerror("没有改动", str(err), parent=self)
+            messagebox.showerror(tr("Nothing changed"), str(err), parent=self)
             return
         self.load()
-        self.say("已移除%s" % what if removed else "配置里本来就没有%s" % what)
+        self.say(tr("Removed %s") % what if removed else tr("The config did not contain %s") % what)
 
 
 # ---------------------------------------------------------------- remote Radiance service
@@ -512,26 +520,26 @@ class RemoteTab(ttk.Frame):
             "ssh_key": tk.StringVar(),
             "ssh_known": tk.StringVar(),
         }
-        self.state_text = tk.StringVar(value="尚未连接")
+        self.state_text = tk.StringVar(value=tr("Not connected"))
         self.detail_text = tk.StringVar()
-        self.ssh_detail = tk.StringVar(value="SSH 容器控制未启用")
+        self.ssh_detail = tk.StringVar(value=tr("SSH container control disabled"))
         self.action_text = tk.StringVar()
 
-        conn = ttk.LabelFrame(self, text="Radiance 管理连接", padding=10)
+        conn = ttk.LabelFrame(self, text=tr("Radiance admin connection"), padding=10)
         conn.grid(row=0, column=0, sticky="ew")
         conn.columnconfigure(1, weight=1)
-        ttk.Label(conn, text="API 地址").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Label(conn, text=tr("API address")).grid(row=0, column=0, sticky="w", pady=3)
         ttk.Entry(conn, textvariable=self.vars["base_url"]).grid(row=0, column=1, columnspan=3, sticky="ew", padx=8)
         ttk.Label(conn, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(conn, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, columnspan=3, sticky="ew", padx=8)
-        ttk.Label(conn, text="模型 ID").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Label(conn, text=tr("Model ID")).grid(row=2, column=0, sticky="w", pady=3)
         ttk.Entry(conn, textvariable=self.vars["model"]).grid(row=2, column=1, columnspan=3, sticky="ew", padx=8)
         bar = ttk.Frame(conn)
         bar.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Button(bar, text="保存并连接", command=self.save_and_connect).pack(side="left")
-        ttk.Button(bar, text="立即刷新", command=self.refresh_now).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text=tr("Save and connect"), command=self.save_and_connect).pack(side="left")
+        ttk.Button(bar, text=tr("Refresh now"), command=self.refresh_now).pack(side="left", padx=(8, 0))
 
-        status = ttk.LabelFrame(self, text="模型状态（Radiance 原生管理接口）", padding=10)
+        status = ttk.LabelFrame(self, text=tr("Model status (Radiance native admin API)"), padding=10)
         status.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         status.columnconfigure(2, weight=1)
         self.lamp = tk.Canvas(status, width=14, height=14, highlightthickness=0)
@@ -539,39 +547,38 @@ class RemoteTab(ttk.Frame):
         self.lamp.create_oval(2, 2, 12, 12, outline="", fill=GREY, tags="lamp")
         ttk.Label(status, textvariable=self.state_text, font=("Segoe UI", 11, "bold")).grid(
             row=0, column=1, sticky="w", padx=(4, 16))
-        self.load_button = ttk.Button(status, text="加载模型", command=self.load_model)
+        self.load_button = ttk.Button(status, text=tr("Load model"), command=self.load_model)
         self.load_button.grid(row=0, column=3, padx=(8, 0))
-        self.unload_button = ttk.Button(status, text="卸载模型", command=self.unload_model)
+        self.unload_button = ttk.Button(status, text=tr("Unload model"), command=self.unload_model)
         self.unload_button.grid(row=0, column=4, padx=(8, 0))
         ttk.Label(status, textvariable=self.detail_text, foreground="#333", justify="left",
                   wraplength=900).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
         ttk.Label(status, foreground="#555", justify="left", wraplength=900, text=(
-            "“卸载模型”会释放显存，但 Radiance 容器仍运行；下一次推理请求可能按需重新加载。"
-            "要保证保持停止，必须使用下方“停止容器”。")).grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 0))
+            tr("\"Unload model\" releases VRAM while the Radiance container keeps running; the next inference request may load it again on demand. To keep it stopped, use \"Stop container\" below."))).grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 0))
 
-        ssh = ttk.LabelFrame(self, text="可选：SSH 容器硬启停（受限固定动作）", padding=10)
+        ssh = ttk.LabelFrame(self, text=tr("Optional: hard SSH container control (restricted fixed actions)"), padding=10)
         ssh.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         ssh.columnconfigure(1, weight=1)
         ssh.columnconfigure(3, weight=1)
         ssh.columnconfigure(5, weight=1)
-        ttk.Checkbutton(ssh, text="启用 SSH 容器控制（需要专用公钥和远端 /usr/local/sbin/pyagentdeck-radiance）",
+        ttk.Checkbutton(ssh, text=tr("Enable SSH container control (requires a dedicated public key and remote /usr/local/sbin/pyagentdeck-radiance)"),
                         variable=self.vars["ssh_enabled"]).grid(row=0, column=0, columnspan=6, sticky="w")
-        ttk.Label(ssh, text="主机").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Label(ssh, text=tr("Host")).grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(ssh, textvariable=self.vars["ssh_host"]).grid(row=1, column=1, sticky="ew", padx=(6, 12))
-        ttk.Label(ssh, text="端口").grid(row=1, column=2, sticky="w")
+        ttk.Label(ssh, text=tr("Port")).grid(row=1, column=2, sticky="w")
         ttk.Entry(ssh, textvariable=self.vars["ssh_port"], width=7).grid(row=1, column=3, sticky="w", padx=(6, 12))
-        ttk.Label(ssh, text="用户").grid(row=1, column=4, sticky="w")
+        ttk.Label(ssh, text=tr("User")).grid(row=1, column=4, sticky="w")
         ttk.Entry(ssh, textvariable=self.vars["ssh_user"]).grid(row=1, column=5, sticky="ew", padx=(6, 0))
-        ttk.Label(ssh, text="私钥路径").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Label(ssh, text=tr("Private key path")).grid(row=2, column=0, sticky="w", pady=3)
         ttk.Entry(ssh, textvariable=self.vars["ssh_key"]).grid(row=2, column=1, columnspan=4, sticky="ew", padx=(6, 12))
-        ttk.Button(ssh, text="浏览…", command=self.browse_key).grid(row=2, column=5, sticky="w")
+        ttk.Button(ssh, text=tr("Browse…"), command=self.browse_key).grid(row=2, column=5, sticky="w")
         ttk.Label(ssh, text="known_hosts").grid(row=3, column=0, sticky="w", pady=3)
         ttk.Entry(ssh, textvariable=self.vars["ssh_known"]).grid(row=3, column=1, columnspan=5, sticky="ew", padx=(6, 0))
         self.ssh_buttons = ttk.Frame(ssh)
         self.ssh_buttons.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
-        self.start_button = ttk.Button(self.ssh_buttons, text="启动容器", command=self.start_container)
+        self.start_button = ttk.Button(self.ssh_buttons, text=tr("Start container"), command=self.start_container)
         self.start_button.pack(side="left")
-        self.stop_button = ttk.Button(self.ssh_buttons, text="停止容器", command=self.stop_container)
+        self.stop_button = ttk.Button(self.ssh_buttons, text=tr("Stop container"), command=self.stop_container)
         self.stop_button.pack(side="left", padx=(8, 0))
         self.ssh_detail_label = ttk.Label(ssh, textvariable=self.ssh_detail, foreground="#555",
                                           justify="left", wraplength=900)
@@ -610,7 +617,7 @@ class RemoteTab(ttk.Frame):
         if profile["base_url"] and profile["model"]:
             self._adopt(profile)
             if seeded:
-                self._say("已从现有 OpenCode/Codex 配置预填；点“保存并连接”后固定保存。")
+                self._say(tr("Prefilled from the existing OpenCode/Codex config; click Save and connect to persist it."))
         else:
             self.profile = None
             self._set_inputs(profile)
@@ -619,13 +626,13 @@ class RemoteTab(ttk.Frame):
         base = normalize_base(self.vars["base_url"].get())
         model = self.vars["model"].get().strip()
         if not model or model.split() != [model] or "/" in model:
-            raise ConfigError("模型 ID 不能为空，也不能含斜杠或空格")
+            raise ConfigError(tr("Model ID cannot be empty or contain slashes or spaces"))
         try:
             port = int(self.vars["ssh_port"].get().strip())
         except ValueError:
-            raise ConfigError("SSH 端口要填 1 到 65535 的整数") from None
+            raise ConfigError(tr("SSH port must be a whole number from 1 to 65535")) from None
         if not 1 <= port <= 65535:
-            raise ConfigError("SSH 端口要填 1 到 65535 的整数")
+            raise ConfigError(tr("SSH port must be a whole number from 1 to 65535"))
         enabled = bool(self.vars["ssh_enabled"].get())
         host = self.vars["ssh_host"].get().strip()
         if enabled and not host:
@@ -666,32 +673,32 @@ class RemoteTab(ttk.Frame):
 
     def save_and_connect(self):
         if self.busy:
-            self._say("远程操作进行中，请等待完成后再保存连接配置。", error=True)
+            self._say(tr("A remote operation is in progress; wait for it to finish before saving connection settings."), error=True)
             return
         try:
             profile = self._collect_profile()
             profile = save_profile(self.profile_path, profile)
         except (ConfigError, ProfileError) as err:
-            self._say("没有保存：%s" % err, error=True)
+            self._say(tr("Not saved: %s") % err, error=True)
             return
         self._adopt(profile)
-        self._say("配置已保存，正在连接…")
+        self._say(tr("Configuration saved; connecting…"))
         if profile["ssh"]["enabled"]:
             ok, reason = ssh_available(profile["ssh"])
             if not ok:
                 self.ssh_error = reason
                 self._render_ssh_detail()
-                self._say("配置已保存，但 SSH 暂不可用：%s" % reason, error=True)
+                self._say(tr("Configuration saved, but SSH is unavailable: %s") % reason, error=True)
 
     def refresh_now(self):
         if self.profile and self.profile["base_url"] and self.profile["model"]:
-            self._say("正在刷新服务状态…")
+            self._say(tr("Refreshing service status…"))
             self._wake.set()
         else:
-            self._say("请先填写 API 地址和模型 ID，然后保存并连接", error=True)
+            self._say(tr("Fill in the API address and model ID, then Save and connect"), error=True)
 
     def browse_key(self):
-        chosen = filedialog.askopenfilename(parent=self, title="选择专用 SSH 私钥",
+        chosen = filedialog.askopenfilename(parent=self, title=tr("Choose dedicated SSH private key"),
                                             initialdir=os.path.dirname(self.vars["ssh_key"].get()) or None)
         if chosen:
             self.vars["ssh_key"].set(chosen)
@@ -812,9 +819,10 @@ class RemoteTab(ttk.Frame):
 
         def done(result):
             state = result.get("state") if isinstance(result, dict) else None
-            return "已请求加载模型%s，等待服务就绪…" % ("（%s）" % state if state else "")
+            return tr("Requested model load%s; waiting for service readiness…") % (
+                tr(" (%s)") % state if state else "")
 
-        self._start_action("正在加载模型…", work, done)
+        self._start_action(tr("Loading the model…"), work, done)
 
     def unload_model(self):
         if self.busy or not self.profile:
@@ -822,11 +830,11 @@ class RemoteTab(ttk.Frame):
         row = self._model_row()
         active = ""
         if isinstance(row, dict):
-            active = "\n当前运行 %d 个、等待 %d 个请求。" % (
+            active = tr("\n%d requests running, %d waiting.") % (
                 int(row.get("in_flight") or 0), int(row.get("waiting") or 0))
         if not messagebox.askyesno(
-                "卸载模型",
-                "卸载会释放显存，并中断正在加载或等待中的请求。%s\n确定卸载 %s？"
+                tr("Unload model"),
+                tr("Unloading releases VRAM and interrupts requests that are loading or waiting.%s\nUnload %s?")
                 % (active, self.profile["model"]), parent=self):
             return
         model = self.profile["model"]
@@ -837,10 +845,10 @@ class RemoteTab(ttk.Frame):
         def done(result):
             state = result.get("state") if isinstance(result, dict) else None
             if state in ("cold", "parked"):
-                return "模型已卸载，显存已释放。"
-            return "已请求卸载模型（%s），等待 Radiance 完成…" % (state or "处理中")
+                return tr("Model unloaded; VRAM released.")
+            return tr("Requested model unload (%s); waiting for Radiance to finish…") % (state or tr("in progress"))
 
-        self._start_action("正在卸载模型…", work, done)
+        self._start_action(tr("Unloading the model…"), work, done)
 
     def start_container(self):
         if self.busy or not self.profile:
@@ -851,16 +859,16 @@ class RemoteTab(ttk.Frame):
 
         def done(result):
             state = result.get("state") or "?"
-            return "容器已启动（%s），等待 API 和模型就绪…" % state
+            return tr("Container started (%s); waiting for API and model readiness…") % state
 
-        self._start_action("正在启动 radiance-qwen4 容器…", work, done)
+        self._start_action(tr("Starting radiance-qwen4 container…"), work, done)
 
     def stop_container(self):
         if self.busy or not self.profile:
             return
         if not messagebox.askyesno(
-                "停止容器",
-                "停止 radiance-qwen4 会中断所有推理请求，OpenCode 和 Codex 将暂时不可用。\n确定停止？",
+                tr("Stop container"),
+                tr("Stopping radiance-qwen4 interrupts all inference requests and makes OpenCode and Codex temporarily unavailable.\nStop it?"),
                 parent=self):
             return
 
@@ -868,9 +876,9 @@ class RemoteTab(ttk.Frame):
             return SshDockerController(profile["ssh"]).stop()
 
         def done(result):
-            return "容器已停止（%s）。" % (result.get("state") or "exited")
+            return tr("Container stopped (%s).") % (result.get("state") or "exited")
 
-        self._start_action("正在停止 radiance-qwen4 容器…", work, done)
+        self._start_action(tr("Stopping radiance-qwen4 container…"), work, done)
 
     # -- rendering
 
@@ -882,22 +890,22 @@ class RemoteTab(ttk.Frame):
     @staticmethod
     def _container_text(payload):
         if not isinstance(payload, dict):
-            return "未知"
+            return tr("Unknown")
         state = str(payload.get("state") or "?")
-        labels = {"running": "运行中", "exited": "已停止", "created": "已创建未启动", "dead": "已停止（dead）",
-                  "restarting": "重启中", "paused": "已暂停", "not_found": "未创建", "removing": "移除中"}
+        labels = {"running": tr("Running"), "exited": tr("Stopped"), "created": tr("Created (not started)"), "dead": tr("Stopped (dead)"),
+                  "restarting": tr("Restarting"), "paused": tr("Paused"), "not_found": tr("Not created"), "removing": tr("Removing")}
         text = labels.get(state, state)
         health = payload.get("health")
         if state == "running" and health not in (None, "none"):
-            text += " · 健康 " + str(health)
+            text += tr(" · health ") + str(health)
         exit_code = payload.get("exit_code")
         if state in ("exited", "dead") and exit_code not in (None, 0):
-            text += " · 退出码 %s" % exit_code
+            text += tr(" · exit code %s") % exit_code
         return text
 
     def _render_status(self):
         color = GREY
-        status = "尚未连接"
+        status = tr("Not connected")
         detail = ""
         row = self._model_row()
         profile = self.profile
@@ -911,45 +919,46 @@ class RemoteTab(ttk.Frame):
         elif isinstance(self.fleet, dict) and profile:
             if row is None:
                 ids = [str(m.get("id")) for m in self.fleet.get("models", []) if isinstance(m, dict) and m.get("id")]
-                status = "服务在线，但未找到模型 %s" % profile["model"]
+                status = tr("Service online, but model %s was not found") % profile["model"]
                 color = AMBER
-                detail = "当前可用模型：" + ("、".join(ids) if ids else "（无）")
+                detail = tr("Available models: ") + (tr(", ").join(ids) if ids else tr("(none)"))
             else:
                 state = str(row.get("state") or "?")
-                status = STATE_LABELS.get(state, "状态：%s" % state)
+                state_key = STATE_LABELS.get(state)
+                status = tr(state_key) if state_key else tr("State: %s") % state
                 color = {"resident": GREEN, "loading": AMBER, "closing": AMBER, "failed": RED,
                          "cold": GREY, "parked": GREY}.get(state, AMBER)
                 detail = model_detail(row, self.fleet)
         elif self.http_error is not None:
             err = self.http_error
             if err.kind in ("auth", "not_found", "invalid", "http"):
-                status = {"auth": "认证失败", "not_found": "管理接口不可用", "invalid": "服务响应异常"}.get(
-                    err.kind, "远程服务错误")
+                status = {"auth": tr("Authentication failed"), "not_found": tr("Admin interface unavailable"), "invalid": tr("Unexpected service response")}.get(
+                    err.kind, tr("Remote service error"))
                 color = RED
                 detail = str(err)
             else:
                 ssh_state = (self.ssh_state or {}).get("state")
                 if ssh_state == "running":
-                    status, color = "容器运行中，但 API 不可达", RED
+                    status, color = tr("Container running, but API unreachable"), RED
                 elif ssh_state in ("exited", "dead", "created", "paused"):
-                    status, color = "容器已停止" if ssh_state != "paused" else "容器已暂停", GREY
+                    status, color = tr("Container stopped") if ssh_state != "paused" else tr("Container paused"), GREY
                 elif ssh_state == "restarting":
-                    status, color = "容器重启中", AMBER
+                    status, color = tr("Container restarting"), AMBER
                 elif ssh_state == "not_found":
-                    status, color = "容器不存在", RED
+                    status, color = tr("Container not found"), RED
                 elif profile and profile["ssh"]["enabled"] and self.ssh_error:
-                    status, color = "无法连接远程服务", RED
+                    status, color = tr("Cannot connect to remote service"), RED
                 else:
-                    status, color = "无法连接 API", GREY
+                    status, color = tr("Cannot connect to API"), GREY
                 detail = str(err)
                 if self.ssh_state:
-                    detail += "；容器状态：" + self._container_text(self.ssh_state)
+                    detail += tr("; container state: ") + self._container_text(self.ssh_state)
                 elif self.ssh_error:
-                    detail += "；SSH：" + self.ssh_error
+                    detail += tr("; SSH: ") + self.ssh_error
         elif profile and profile["base_url"] and profile["model"]:
-            status = "正在检查服务状态…"
+            status = tr("Checking service status…")
             color = AMBER
-            detail = "等待 Radiance /admin/fleet 响应"
+            detail = tr("Waiting for Radiance /admin/fleet response")
         self.state_text.set(status)
         self.detail_text.set(detail)
         self.lamp.itemconfigure("lamp", fill=color)
@@ -957,24 +966,24 @@ class RemoteTab(ttk.Frame):
     def _render_ssh_detail(self):
         profile = self.profile
         if not profile or not profile["ssh"]["enabled"]:
-            self.ssh_detail.set("SSH 容器控制未启用；不影响模型的原生 API 启停。")
+            self.ssh_detail.set(tr("SSH container control is disabled; native API model control is unaffected."))
             self.ssh_detail_label.configure(foreground="#555")
             return
         ok, reason = ssh_available(profile["ssh"])
         if not ok:
-            self.ssh_detail.set("SSH 配置不完整：" + reason)
+            self.ssh_detail.set(tr("Incomplete SSH configuration: ") + reason)
             self.ssh_detail_label.configure(foreground=RED)
         elif self.ssh_error:
-            self.ssh_detail.set("SSH：" + self.ssh_error)
+            self.ssh_detail.set(tr("SSH: ") + self.ssh_error)
             self.ssh_detail_label.configure(foreground=RED)
         elif self.ssh_state:
-            self.ssh_detail.set("容器：" + self._container_text(self.ssh_state))
+            self.ssh_detail.set(tr("Container: ") + self._container_text(self.ssh_state))
             self.ssh_detail_label.configure(foreground=GREEN if self.ssh_state.get("state") == "running" else AMBER)
         elif self.fleet is not None:
-            self.ssh_detail.set("SSH：已配置（HTTP 在线，容器正在运行）")
+            self.ssh_detail.set(tr("SSH: configured (HTTP online, container running)"))
             self.ssh_detail_label.configure(foreground="#555")
         else:
-            self.ssh_detail.set("SSH：等待状态查询")
+            self.ssh_detail.set(tr("SSH: waiting for status"))
             self.ssh_detail_label.configure(foreground="#555")
 
     def _refresh_controls(self):
@@ -995,6 +1004,12 @@ class RemoteTab(ttk.Frame):
         stopped = ssh_state in ("exited", "created", "dead", "paused", "not_found")
         self.start_button.configure(state="normal" if ssh_usable and stopped else "disabled")
         self.stop_button.configure(state="normal" if ssh_usable and running else "disabled")
+
+    def retranslate(self):
+        self._render_status()
+        self._render_ssh_detail()
+        self._refresh_controls()
+        self.action_text.set("")
 
     def shutdown(self):
         if self.closing.is_set():
@@ -1025,12 +1040,12 @@ class OpenCodeTab(ConfigTab):
     def build_form(self):
         d = self.DEFAULTS
         self.entry(0, 1, "provider ID", "provider", d["provider"])
-        self.entry(0, 3, "模型 ID", "model", d["model"])
-        self.entry(1, 1, "显示名称", "name", d["name"], span=3)
-        self.entry(2, 1, "上下文窗口", "context", d["context"])
-        self.entry(2, 3, "最大输出 token", "output", d["output"])
-        self.check(3, 0, "关闭思考（enable_thinking = false）", "no_think", d["no_think"])
-        self.check(3, 2, "设为 OpenCode 默认模型", "default", d["default"])
+        self.entry(0, 3, tr("Model ID"), "model", d["model"])
+        self.entry(1, 1, tr("Display name"), "name", d["name"], span=3)
+        self.entry(2, 1, tr("Context window"), "context", d["context"])
+        self.entry(2, 3, tr("Max output tokens"), "output", d["output"])
+        self.check(3, 0, tr("Disable thinking (enable_thinking = false)"), "no_think", d["no_think"])
+        self.check(3, 2, tr("Set as OpenCode default model"), "default", d["default"])
         self.actions(4)
 
 class CodexTab(ConfigTab):
@@ -1055,21 +1070,21 @@ class CodexTab(ConfigTab):
     def build_form(self):
         d = self.DEFAULTS
         self.entry(0, 1, "provider ID", "provider", d["provider"])
-        self.entry(0, 3, "模型 ID", "model", d["model"])
-        self.entry(1, 1, "显示名称", "name", d["name"], span=3)
-        self.entry(2, 1, "上下文窗口", "context", d["context"])
-        self.entry(2, 3, "自动压缩阈值", "compact", d["compact"])
+        self.entry(0, 3, tr("Model ID"), "model", d["model"])
+        self.entry(1, 1, tr("Display name"), "name", d["name"], span=3)
+        self.entry(2, 1, tr("Context window"), "context", d["context"])
+        self.entry(2, 3, tr("Auto-compact threshold"), "compact", d["compact"])
         self.actions(3)
 
     def hint_text(self, path):
         profile = codex_profile(path)
-        return self.HINT % dict(profile=profile) if profile else self.GLOBAL_HINT
+        return tr(self.HINT) % dict(profile=profile) if profile else tr(self.GLOBAL_HINT)
 
     def fetched(self, window):
         self.vars["compact"].set(str(int(window * 0.8)))
 
     def describe(self):
-        return " model_providers.%s 和顶层的 model 设置" % self.vars["provider"].get().strip()
+        return tr(" model_providers.%s and top-level model settings") % self.vars["provider"].get().strip()
 
 # ---------------------------------------------------------------- the llama.cpp tab
 
@@ -1104,7 +1119,7 @@ class ServerTab(ttk.Frame):
             self.s[name].trace_add("write", self._sync)
         self.s["port"].trace_add("write", self._port_changed)
         self.s["command"].trace_add("write", lambda *_: self._show_command())
-        self.s["preset"].set("1M 推荐")
+        self.s["preset"].set(next(iter(PRESETS)))
         self.apply_preset()
         self.refresh()
         threading.Thread(target=watched, args=(self.closing, self._watch_once, 2.0), daemon=True).start()
@@ -1112,7 +1127,7 @@ class ServerTab(ttk.Frame):
 
     def _build(self):
         s = self.s
-        params = ttk.LabelFrame(self, text="启动参数", padding=10)
+        params = ttk.LabelFrame(self, text=tr("Launch parameters"), padding=10)
         params.grid(row=0, column=0, sticky="ew")
         for column in (1, 3, 5):
             params.columnconfigure(column, weight=1, uniform="params")
@@ -1124,16 +1139,16 @@ class ServerTab(ttk.Frame):
             ttk.Combobox(params, textvariable=var, values=values, width=width,
                          state="readonly" if readonly else "normal").grid(row=row, column=column, sticky="ew", padx=(0, 14))
 
-        label(0, 1, "构建")
+        label(0, 1, tr("Build"))
         combo(0, 1, s["build"], self.builds, 10, readonly=True)
-        label(0, 3, "上下文（token）")
+        label(0, 3, tr("Context (tokens)"))
         combo(0, 3, s["ctx"], ["131072", "262144", "524288", "1048576"], 12)
-        label(0, 5, "端口")
+        label(0, 5, tr("Port"))
         ttk.Entry(params, textvariable=s["port"], width=8).grid(row=0, column=5, sticky="w", padx=(0, 14))
 
-        label(1, 1, "KV 精度")
+        label(1, 1, tr("KV type"))
         combo(1, 1, s["kv"], KV_TYPES, 8, readonly=True)
-        label(1, 3, "专家权重放内存的层数")
+        label(1, 3, tr("Expert layers kept in system memory"))
         ttk.Spinbox(params, textvariable=s["cpu_moe"], from_=0, to=41, width=5).grid(row=1, column=3, sticky="w", padx=(0, 14))
         label(1, 5, "batch / ubatch")
         pair = ttk.Frame(params)
@@ -1141,43 +1156,44 @@ class ServerTab(ttk.Frame):
         ttk.Spinbox(pair, textvariable=s["batch"], from_=256, to=8192, increment=256, width=6).pack(side="left")
         ttk.Spinbox(pair, textvariable=s["ubatch"], from_=256, to=8192, increment=256, width=6).pack(side="left", padx=(4, 0))
 
-        ttk.Checkbutton(params, text="MTP 投机解码（生成快 18–27%，要多占一份计算缓冲）", variable=s["mtp"]).grid(
+        ttk.Checkbutton(params, text=tr("MTP speculative decoding (18–27 percent faster generation, uses an extra compute buffer)"), variable=s["mtp"]).grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(params, text="详细日志（-v，会把模型输出的全文也写进日志）", variable=s["verbose"]).grid(
+        ttk.Checkbutton(params, text=tr("Verbose log (-v also writes full model output to the log)"), variable=s["verbose"]).grid(
             row=2, column=3, columnspan=3, sticky="w", pady=(8, 0))
 
-        label(3, 1, "预设")
-        box = ttk.Combobox(params, textvariable=s["preset"], values=list(PRESETS) + [CUSTOM], state="readonly", width=12)
-        box.grid(row=3, column=1, sticky="w", pady=(8, 0), padx=(0, 14))
-        box.bind("<<ComboboxSelected>>", lambda _event: self.apply_preset())
-        label(3, 3, "显存占用")
+        label(3, 1, tr("Preset"))
+        self.preset_box = ttk.Combobox(
+            params, textvariable=s["preset"], values=[tr(key) for key in PRESETS] + [tr(CUSTOM)],
+            state="readonly", width=12)
+        self.preset_box.grid(row=3, column=1, sticky="w", pady=(8, 0), padx=(0, 14))
+        self.preset_box.bind("<<ComboboxSelected>>", lambda _event: self.apply_preset())
+        label(3, 3, tr("VRAM usage"))
         ttk.Label(params, textvariable=s["gpu"], foreground="#555").grid(row=3, column=3, columnspan=3, sticky="w", pady=(8, 0))
 
-        cmd = ttk.LabelFrame(self, text="命令（和点“启动”等价，也可以在命令行里用）", padding=10)
+        cmd = ttk.LabelFrame(self, text=tr("Command (same as clicking Start; also usable on the command line)"), padding=10)
         cmd.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         cmd.columnconfigure(0, weight=1)
         # two wrapped lines: the whole command stays readable
         self.command_view = tk.Text(cmd, wrap="char", height=2, font=("Consolas", 10), state="disabled",
                                     relief="solid", borderwidth=1)
         self.command_view.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        ttk.Button(cmd, text="复制", command=self.copy_command).grid(row=0, column=1)
+        ttk.Button(cmd, text=tr("Copy"), command=self.copy_command).grid(row=0, column=1)
 
-        run = ttk.LabelFrame(self, text="服务状态（每 2 秒检查一次 /health）", padding=10)
+        run = ttk.LabelFrame(self, text=tr("Service status (checks /health every 2 seconds)"), padding=10)
         run.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         run.columnconfigure(2, weight=1)
         self.lamp = tk.Canvas(run, width=14, height=14, highlightthickness=0)
         self.lamp.grid(row=0, column=0)
         self.lamp.create_oval(2, 2, 12, 12, outline="", fill=GREY, tags="lamp")
         ttk.Label(run, textvariable=s["status"], font=("Segoe UI", 11, "bold")).grid(row=0, column=1, sticky="w", padx=(4, 16))
-        ttk.Button(run, text="启动", command=self.start).grid(row=0, column=3, padx=(8, 0))
-        ttk.Button(run, text="停止", command=self.stop).grid(row=0, column=4, padx=(8, 0))
+        ttk.Button(run, text=tr("Start"), command=self.start).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(run, text=tr("Stop"), command=self.stop).grid(row=0, column=4, padx=(8, 0))
         ttk.Label(run, textvariable=s["detail"], foreground="#333").grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
         ttk.Label(self, foreground="#555", justify="left", wraplength=920, text=(
-            "关闭这个窗口会停止由它启动的服务。用别的方式启动的服务（比如 serve.cmd）这里同样能看到状态，"
-            "但日志只有本工具启动的服务才有。换参数前要先“停止”。")).grid(row=4, column=0, sticky="w", pady=(6, 0))
+            tr("Closing this window stops a service it started. Services started elsewhere (e.g. serve.cmd) are still shown here, but logs exist only for services this tool started. Stop the service before changing parameters."))).grid(row=4, column=0, sticky="w", pady=(6, 0))
 
-        log = ttk.LabelFrame(self, text="日志（出错行红色，警告行橙色，最多保留 4000 行）", padding=6)
+        log = ttk.LabelFrame(self, text=tr("Log (errors red, warnings orange, keeps at most 4000 lines)"), padding=6)
         log.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
         log.columnconfigure(0, weight=1)
         log.rowconfigure(0, weight=1)
@@ -1193,9 +1209,9 @@ class ServerTab(ttk.Frame):
         self.log_view.tag_configure("own", foreground="#006", font=("Consolas", 10, "bold"))
         bar = ttk.Frame(log)
         bar.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Button(bar, text="清空日志", command=self.clear_log).pack(side="left")
-        ttk.Button(bar, text="保存日志…", command=self.save_log).pack(side="left", padx=(8, 0))
-        ttk.Label(bar, text="日志只保存在这个窗口里，关掉窗口就没了；要留底请点“保存日志”。", foreground="#555").pack(
+        ttk.Button(bar, text=tr("Clear log"), command=self.clear_log).pack(side="left")
+        ttk.Button(bar, text=tr("Save log…"), command=self.save_log).pack(side="left", padx=(8, 0))
+        ttk.Label(bar, text=tr("The log is kept only in this window and is lost when it closes; click Save log to keep a copy."), foreground="#555").pack(
             side="left", padx=(12, 0))
 
     # -- settings
@@ -1210,31 +1226,32 @@ class ServerTab(ttk.Frame):
     def settings(self):
         s = self.s
         numbers = {}
-        for key, label in (("ctx", "上下文"), ("port", "端口"), ("cpu_moe", "专家权重放内存的层数"),
+        for key, label in (("ctx", tr("Context")), ("port", tr("Port")), ("cpu_moe", tr("Expert layers kept in system memory")),
                            ("batch", "batch"), ("ubatch", "ubatch")):
             try:
                 numbers[key] = int(s[key].get().strip())
             except ValueError:
-                raise ConfigError("%s要填整数" % label)
+                raise ConfigError(tr("%s must be an integer") % label)
         if numbers["ctx"] <= 0:
-            raise ConfigError("上下文要大于 0")
+            raise ConfigError(tr("Context must be greater than 0"))
         if not 1 <= numbers["port"] <= 65535:
-            raise ConfigError("端口要在 1 到 65535 之间")
+            raise ConfigError(tr("Port must be between 1 and 65535"))
         if not 0 <= numbers["cpu_moe"] <= 41:
-            raise ConfigError("专家权重放内存的层数要在 0 到 41 之间")
+            raise ConfigError(tr("Expert layers kept in memory must be between 0 and 41"))
         if numbers["ubatch"] <= 0 or numbers["ubatch"] > numbers["batch"]:
-            raise ConfigError("ubatch 不能大于 batch，两者都要大于 0")
+            raise ConfigError(tr("ubatch cannot be greater than batch; both must be greater than 0"))
         if s["kv"].get() not in KV_TYPES:
-            raise ConfigError("KV 精度只能是 f16、q8_0 或 q4_0")
+            raise ConfigError(tr("KV type must be f16, q8_0 or q4_0"))
         if not s["build"].get():
-            raise ConfigError("没有找到 llama-server.exe：llama-cuda\\ 下应该有 b13363 这样的构建目录")
+            raise ConfigError(tr("llama-server.exe not found: llama-cuda\\ should contain a build directory such as b13363"))
         return dict(build=s["build"].get(), kv=s["kv"].get(), mtp=bool(s["mtp"].get()),
                     verbose=bool(s["verbose"].get()), **numbers)
 
     def apply_preset(self):
         """The preset chosen in the box fills the fields; "自定义" leaves them as they are."""
-        name = self.s["preset"].get()
-        if name not in PRESETS:
+        chosen = self.s["preset"].get()
+        name = next((key for key in PRESETS if chosen in (key, tr(key))), None)
+        if name is None:
             self._sync()
             return
         self.applying = True
@@ -1253,16 +1270,16 @@ class ServerTab(ttk.Frame):
         try:
             current = self.settings()
         except ConfigError as err:
-            self.s["command"].set("（%s）" % err)
+            self.s["command"].set(tr("(%s)") % err)
             self.s["gpu"].set("")
-            self.s["preset"].set(CUSTOM)
+            self.s["preset"].set(tr(CUSTOM))
             return
         self.s["command"].set(command_line(serve_arguments(current)))
         name = next((name for name, preset in PRESETS.items()
                      if all(current[key] == preset[key] for key in ("ctx", "kv", "mtp", "cpu_moe", "batch", "ubatch"))), CUSTOM)
-        self.s["preset"].set(name)
-        self.s["gpu"].set(PRESETS[name]["gpu"] if name in PRESETS
-                          else "自定义参数：显存占用未测算。启动时勾选“详细日志”，日志里会列出每一块的大小。")
+        self.s["preset"].set(tr(name))
+        self.s["gpu"].set(tr(PRESETS[name]["gpu"]) if name in PRESETS
+                          else tr("Custom parameters: VRAM usage unknown. Enable Verbose log when starting; the log lists the size of each block."))
 
     def _show_command(self):
         self.command_view.configure(state="normal")
@@ -1273,11 +1290,11 @@ class ServerTab(ttk.Frame):
     def copy_command(self):
         text = self.s["command"].get()
         if not text.startswith("serve.cmd"):
-            messagebox.showerror("无法复制", text, parent=self)
+            messagebox.showerror(tr("Cannot copy"), text, parent=self)
             return
         self.clipboard_clear()
         self.clipboard_append(text)
-        self.flash("命令已复制到剪贴板")
+        self.flash(tr("Command copied to clipboard"))
 
     def flash(self, text):
         """Shows text in the detail line; the next check puts the server details back."""
@@ -1290,21 +1307,21 @@ class ServerTab(ttk.Frame):
 
     def start(self):
         if self.alive():
-            messagebox.showinfo("已经在运行", "本工具启动的服务还在运行，先停止它再换参数。", parent=self)
+            messagebox.showinfo(tr("Already running"), tr("The service started by this tool is still running; stop it before changing parameters."), parent=self)
             return
         try:
             settings = self.settings()
         except ConfigError as err:
-            messagebox.showerror("没有启动", str(err), parent=self)
+            messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
         owner = port_owner(settings["port"])
         if owner is not None:
             if owner[1].lower() != "llama-server":
-                messagebox.showerror("没有启动", "端口 %d 已经被 %s（PID %d）占用。换一个端口，或者先停掉那个程序。" % (
+                messagebox.showerror(tr("Not started"), tr("Port %d is already used by %s (PID %d). Choose another port or stop that process first.") % (
                     settings["port"], owner[1], owner[0]), parent=self)
                 return
             if not messagebox.askyesno(
-                    "已经有服务在运行", "端口 %d 上已经有一个 llama-server（PID %d）在运行。\n要先停掉它，再用这里的参数启动吗？" % (
+                    tr("Service already running"), tr("A llama-server (PID %d) is already running on port %d.\nStop it and start again with these parameters?") % (
                         settings["port"], owner[0]), parent=self):
                 return
             if not self.stop(ask=False):
@@ -1312,7 +1329,7 @@ class ServerTab(ttk.Frame):
         try:
             exe, args = resolve_command(serve_arguments(settings))
         except (ConfigError, ValueError) as err:
-            messagebox.showerror("没有启动", str(err), parent=self)
+            messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
         self.log_line("$ %s %s" % (exe, " ".join(args)), own=True)
         try:
@@ -1320,7 +1337,7 @@ class ServerTab(ttk.Frame):
                 [exe, *args], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as err:
-            messagebox.showerror("没有启动", str(err), parent=self)
+            messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
         self.jobs.append(_kill_with_parent(self.proc))
         self.started_at = time.time()
@@ -1331,7 +1348,7 @@ class ServerTab(ttk.Frame):
     def stop(self, ask=True):
         """Stops the server this tab started, or after a confirmation one that was started another way."""
         if self.alive():
-            if ask and not messagebox.askyesno("停止", "停止本工具启动的 llama.cpp 服务？", parent=self):
+            if ask and not messagebox.askyesno(tr("Stop"), tr("Stop the llama.cpp service started by this tool?"), parent=self):
                 return False
             self.proc.terminate()
             try:
@@ -1344,19 +1361,19 @@ class ServerTab(ttk.Frame):
         port = self.port
         owner = port_owner(port) if port else None
         if owner is None:
-            messagebox.showinfo("没有服务", "端口 %d 上没有 llama-server 在运行。" % port, parent=self)
+            messagebox.showinfo(tr("No service"), tr("No llama-server is running on port %d.") % port, parent=self)
             return False
         if owner[1].lower() != "llama-server":
-            messagebox.showerror("没有停止", "端口 %d 被 %s（PID %d）占用，它不是 llama-server，本工具不会去停它。" % (
+            messagebox.showerror(tr("Not stopped"), tr("Port %d is used by %s (PID %d), which is not llama-server; this tool will not stop it.") % (
                 port, owner[1], owner[0]), parent=self)
             return False
         if ask and not messagebox.askyesno(
-                "停止", "端口 %d 上的 llama-server（PID %d）不是本工具启动的。\n确定停止它？" % (port, owner[0]), parent=self):
+                tr("Stop"), tr("The llama-server (PID %d) on port %d was not started by this tool.\nStop it anyway?") % (port, owner[0]), parent=self):
             return False
         try:
             os.kill(owner[0], signal.SIGTERM)
         except OSError as err:
-            messagebox.showerror("没有停止", str(err), parent=self)
+            messagebox.showerror(tr("Not stopped"), str(err), parent=self)
             return False
         for _ in range(60):
             if not probe(port, timeout=0.5):
@@ -1368,7 +1385,7 @@ class ServerTab(ttk.Frame):
     def shutdown(self):
         """When the window closes, the server this tab started goes with it."""
         if self.alive() and not messagebox.askyesno(
-                "关闭", "关闭窗口会停止由它启动的 llama.cpp 服务。\n确定关闭？", parent=self):
+                tr("Close"), tr("Closing stops the llama.cpp service started by this tool.\nClose anyway?"), parent=self):
             return False
         if self.alive():
             self.stop(ask=False)
@@ -1403,7 +1420,7 @@ class ServerTab(ttk.Frame):
                     self.log_line(rest[0])
                 elif kind == "exit":
                     self.exit_code = rest[0]
-                    self.log_line("$ 服务已退出，代码 %d" % rest[0], own=True)
+                    self.log_line(tr("$ Service exited with code %d") % rest[0], own=True)
                     self.refresh()
                 elif kind == "health":
                     self.refresh(rest[0], rest[1], rest[2])
@@ -1423,32 +1440,32 @@ class ServerTab(ttk.Frame):
         alive = self.alive()
         if alive:
             if info:
-                text, color = "运行中", GREEN
+                text, color = tr("Running"), GREEN
             elif time.time() - self.started_at < 120:
-                text, color = "启动中…（加载模型要 15 到 25 秒）", AMBER
+                text, color = tr("Starting… (loading the model takes 15 to 25 seconds)"), AMBER
             else:
-                text, color = "无响应（进程还在，但 /health 没有回答 ok）", RED
+                text, color = tr("Not responding (process is alive, but /health did not return ok)"), RED
         elif info:
-            text, color = "运行中（不是本工具启动的）", GREEN
+            text, color = tr("Running (started outside this tool)"), GREEN
         elif self.exit_code is not None:
-            text, color = "已退出（代码 %d）" % self.exit_code, RED
+            text, color = tr("Exited (code %d)") % self.exit_code, RED
         else:
-            text, color = "未运行", GREY
+            text, color = tr("Not running"), GREY
         self.s["status"].set(text)
         self.lamp.itemconfigure("lamp", fill=color)
         parts = []
         if info:
             if info.get("model"):
-                parts.append("模型 " + info["model"])
+                parts.append(tr("Model ") + info["model"])
             if info.get("ctx"):
-                parts.append("上下文窗口 %s" % format(info["ctx"], ","))
-            parts.append("响应 %d ms" % info["ms"])
+                parts.append(tr("Context window %s") % format(info["ctx"], ","))
+            parts.append(tr("Response %d ms") % info["ms"])
         if alive:
-            parts.append("进程内存 %s" % gib(private))
-            parts.append("已运行 " + elapsed(time.time() - self.started_at))
+            parts.append(tr("Process memory %s") % gib(private))
+            parts.append(tr("Up ") + elapsed(time.time() - self.started_at))
         if available is not None:
-            parts.append("系统可用内存 %s" % gib(available))
-        parts.append("检查于 " + time.strftime("%H:%M:%S"))
+            parts.append(tr("System memory available %s") % gib(available))
+        parts.append(tr("Checked at ") + time.strftime("%H:%M:%S"))
         self.s["detail"].set(" · ".join(parts))
 
     # -- the log
@@ -1471,33 +1488,79 @@ class ServerTab(ttk.Frame):
 
     def save_log(self):
         chosen = filedialog.asksaveasfilename(
-            parent=self, title="保存日志", defaultextension=".log", initialfile="llama-server.log",
-            filetypes=[("日志", "*.log"), ("文本", "*.txt"), ("所有文件", "*.*")])
+            parent=self, title=tr("Save log"), defaultextension=".log", initialfile="llama-server.log",
+            filetypes=[(tr("Log"), "*.log"), (tr("Text"), "*.txt"), (tr("All files"), "*.*")])
         if chosen:
             with open(chosen, "w", encoding="utf-8") as fh:
                 fh.write(self.log_view.get("1.0", "end-1c"))
-            self.flash("日志已保存到 " + chosen)
+            self.flash(tr("Log saved to ") + chosen)
+
+    def retranslate(self):
+        chosen = i18n.to_msgid(self.s["preset"].get())
+        key = next((name for name in PRESETS if i18n.to_msgid(name) == chosen), None)
+        self.preset_box.configure(values=[tr(name) for name in PRESETS] + [tr(CUSTOM)])
+        self.s["preset"].set(tr(key) if key else tr(CUSTOM))
+        self._sync()
+        self.refresh()
 
 # ---------------------------------------------------------------- the window
 
 class Tool(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PyAgentDeck — Qwen4 推理工具")
+        i18n.init_language()
+        self.title(tr("PyAgentDeck — Qwen4 Inference Tools"))
         self.geometry("1000x840")
         self.minsize(880, 700)
-        book = ttk.Notebook(self)
-        book.pack(fill="both", expand=True)
-        self.server = ServerTab(book)
-        self.remote = RemoteTab(book)
-        self.opencode = OpenCodeTab(book)
-        self.codex = CodexTab(book)
-        for tab, text in ((self.server, "llama.cpp 服务"), (self.remote, "远程服务"),
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=10, pady=(8, 0))
+        self.language_label = ttk.Label(top, text=tr("Language"))
+        self.language_label.pack(side="left")
+        self.language_var = tk.StringVar()
+        self.language_box = ttk.Combobox(top, textvariable=self.language_var, state="readonly", width=26)
+        self.language_box.pack(side="left", padx=(8, 0))
+        self.language_box.bind("<<ComboboxSelected>>", self._language_selected)
+        self._set_language_choices()
+        self.book = ttk.Notebook(self)
+        self.book.pack(fill="both", expand=True)
+        self.server = ServerTab(self.book)
+        self.remote = RemoteTab(self.book)
+        self.opencode = OpenCodeTab(self.book)
+        self.codex = CodexTab(self.book)
+        for tab, text in ((self.server, tr("llama.cpp server")), (self.remote, tr("Remote service")),
                           (self.opencode, "OpenCode"), (self.codex, "Codex")):
-            book.add(tab, text=text)
+            self.book.add(tab, text=text)
         if not self.server.builds:
-            book.select(self.remote)  # a remote-only setup should open on remote control
+            self.book.select(self.remote)  # a remote-only setup should open on remote control
         self.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _set_language_choices(self):
+        choices = i18n.language_choices()
+        self._language_by_label = {label: preference for preference, label in choices}
+        self.language_box.configure(values=[label for _preference, label in choices])
+        current = next((label for preference, label in choices if preference == i18n.get_preference()), choices[0][1])
+        self.language_var.set(current)
+
+    def _language_selected(self, _event=None):
+        preference = self._language_by_label.get(self.language_var.get())
+        if preference is None or preference == i18n.get_preference():
+            return
+        try:
+            i18n.set_preference(preference)
+        except OSError as err:
+            messagebox.showerror(tr("Language"), tr("Could not save the language preference: %s") % err, parent=self)
+            self._set_language_choices()
+            return
+        self._apply_language()
+
+    def _apply_language(self):
+        self.title(tr("PyAgentDeck — Qwen4 Inference Tools"))
+        for tab in (self.server, self.remote, self.opencode, self.codex):
+            tab.retranslate()
+        for tab_id, text in zip(self.book.tabs(), (tr("llama.cpp server"), tr("Remote service"), "OpenCode", "Codex")):
+            self.book.tab(tab_id, text=text)
+        i18n.retranslate_widgets(self)
+        self._set_language_choices()
 
     def close(self):
         if self.server.shutdown():

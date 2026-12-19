@@ -23,6 +23,7 @@ import urllib.request
 # Never let the test window poll or seed from the operator's real remote profile.
 os.environ["PYAGENTDECK_REMOTE_CONFIG"] = os.path.join(
     tempfile.gettempdir(), "pyagentdeck-test-remote-no-profile-%d.json" % os.getpid())
+os.environ["PYAGENTDECK_LANGUAGE"] = "zh_CN"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gui"))
@@ -180,7 +181,7 @@ def screenshots(args):
     app.messagebox = Boxes()
     tool = app.Tool()
     tool.geometry("+40+20")
-    book = tool.winfo_children()[0]
+    book = tool.book
     pump(tool, 5)
     for widget, name in ((tool.server, "server"), (tool.opencode, "opencode"), (tool.codex, "codex")):
         book.select(widget)
@@ -544,7 +545,7 @@ answers = Boxes(yes=True)
 app.messagebox = answers
 tool = app.Tool()
 tool.withdraw()
-book = tool.winfo_children()[0]
+book = tool.book
 check("window: four tabs", [book.tab(tab_id, "text") for tab_id in book.tabs()] ==
       ["llama.cpp 服务", "远程服务", "OpenCode", "Codex"])
 

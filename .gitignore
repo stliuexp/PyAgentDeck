@@ -21,3 +21,4 @@
 !/scripts/test_llama_tools.py
 !/scripts/test_remote_api.py
 !/scripts/test_remote_control.py
+!/scripts/test_i18n.py

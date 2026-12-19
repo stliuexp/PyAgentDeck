@@ -1,50 +1,50 @@
-# 远程服务启停（Radiance）
+# Remote service control (Radiance)
 
-“远程服务”页把远程模型的启停分成两层。先选对层级，再操作：
+The **Remote service** tab separates two levels of control. Pick the right one before acting:
 
-| 操作 | 实际效果 | 使用的通道 | 是否需要 SSH |
+| Action | Effect | Channel | SSH required |
 |---|---|---|---|
-| 卸载模型 / 加载模型（软启停） | 释放或重新占用双卡显存；Radiance 进程和 8000 端口继续运行 | Radiance 自带管理 API | 不需要 |
-| 停止容器 / 启动容器（硬启停） | `radiance-qwen4` 整个容器停止或启动；8000 端口在停止期间不可用 | SSH + 固定动作 `status/start/stop` | 需要专用公钥 |
+| Unload model / Load model (soft control) | Releases or reacquires VRAM; the Radiance process and port 8000 stay up | Radiance's built-in admin API | No |
+| Stop container / Start container (hard control) | Stops or starts the entire `radiance-qwen4` container; port 8000 is unavailable while stopped | SSH plus fixed `status/start/stop` actions | Yes, dedicated public key |
 
-软卸载后模型处于 `cold`，Radiance 仍按配置在**下一次推理请求**到来时自动加载。所以“卸载模型”适合空闲时释放显存，不能保证模型一直保持关闭；要保证保持停止，请“停止容器”。
+After a soft unload the model is `cold`, but Radiance is still configured to load it on demand when the next inference request arrives. "Unload model" is therefore useful for freeing VRAM while idle, not for keeping a model off indefinitely. Use **Stop container** when it must stay stopped.
 
-SSH 和远端脚本都无法启动一台已经关机的主机。主机断电后的开机需要另配 Wake-on-LAN、IPMI 或可控电源。
+SSH and the remote helper script cannot power on a host that is already shut down. Starting a powered-off machine needs Wake-on-LAN, IPMI, or a switchable power supply.
 
-## Radiance 原生管理 API
+## Radiance native admin API
 
-管理路由位于 API 地址的主机根路径下，不在 `/v1` 下。例如 OpenCode/Codex 使用的地址是 `http://server:8000/v1`，则管理地址是 `http://server:8000/admin/fleet`。地址带反向代理前缀时也支持，如 `http://server/prefix/v1` 对应 `http://server/prefix/admin/fleet`。
+The admin routes live at the API host's root, not under `/v1`. For example, if OpenCode/Codex use `http://server:8000/v1`, the fleet endpoint is `http://server:8000/admin/fleet`. A reverse-proxy prefix is also supported: `http://server/prefix/v1` maps to `http://server/prefix/admin/fleet`.
 
-所有请求带现有 API Key：`Authorization: Bearer <key>`。Key 只放在请求头里，不放进 URL、日志或状态文本。
+Every request carries the existing API key in the header: `Authorization: Bearer <key>`. The key is never placed in URLs, logs, or status text.
 
-| 方法与路径 | 用途 |
+| Method and path | Purpose |
 |---|---|
-| `GET /admin/fleet` | 读取 fleet 状态、模型状态、显存、加载进度、请求队列 |
-| `POST /admin/models/{id}/load?wait=0` | 异步触发加载，返回 `202 {state: "loading"}` |
-| `POST /admin/models/{id}/unload` | 卸载模型并释放显存；返回 `200 {state: "cold"}`，或 `202 {state: "unloading"}` 表示仍在停止 |
+| `GET /admin/fleet` | Reads fleet state, model states, VRAM, load progress, and request queues |
+| `POST /admin/models/{id}/load?wait=0` | Starts an asynchronous load and returns `202 {state: "loading"}` |
+| `POST /admin/models/{id}/unload` | Unloads the model and releases VRAM; returns `200 {state: "cold"}`, or `202 {state: "unloading"}` while still stopping |
 
-模型状态对应关系：
+Model state mapping:
 
-| `state` | 界面含义 | 可执行动作 |
+| `state` | UI meaning | Allowed actions |
 |---|---|---|
-| `resident` | 运行中 | 卸载模型 |
-| `cold` | 模型已卸载（显存已释放） | 加载模型 |
-| `parked` | 已停放 | 加载模型、卸载模型 |
-| `loading` | 模型加载中… | 可取消加载并卸载 |
-| `closing` | 模型卸载中… | 等待，不重复提交 |
-| `failed` | 模型加载失败并按服务端错误说明 | 重试加载 |
+| `resident` | Running | Unload model |
+| `cold` | Model unloaded (VRAM released) | Load model |
+| `parked` | Parked | Load model, Unload model |
+| `loading` | Model is loading… | Unloading cancels the load |
+| `closing` | Model is unloading… | Wait; do not submit another action |
+| `failed` | Model load failed, with the server's error | Retry load |
 
-常见错误已直接显示在页面上：`401/403` 是 API Key 不正确或没有管理权限；`404` 是地址不对或服务不支持 Radiance 管理接口；`409` 保留服务端的冲突原因（例如模型被 pin 住、加载被取消、设备 fence）；`503` 显示服务端返回的不可用原因。加载和卸载操作是后台线程，不会阻塞窗口；进行期间按钮会被锁定，完成后等一次新状态再解锁。
+Common errors appear directly in the tab: `401/403` means the API key is wrong or lacks admin permission; `404` means the address is wrong or the service does not expose Radiance admin routes; `409` preserves the server's conflict reason (for example a pinned model, a cancelled load, or a device fence); `503` shows the server's unavailability reason. Load and unload actions run on background threads without blocking the window; their buttons lock while an action is pending and unlock after a fresh state arrives.
 
-## 连接配置
+## Connection profile
 
-点击“保存并连接”后，设置保存在当前 Windows 用户的：
+After clicking **Save and connect**, settings are stored for the current Windows user in:
 
 ```text
 %APPDATA%\PyAgentDeck\remote.json
 ```
 
-字段示例（`api_key` 不在仓库或示例中保存真实值）：
+Example fields (`api_key` is never stored in the repository or in examples):
 
 ```json
 {
@@ -62,37 +62,37 @@ SSH 和远端脚本都无法启动一台已经关机的主机。主机断电后�
 }
 ```
 
-第一次使用且该文件不存在时，页面会从已保存的 OpenCode 或 Codex 配置中读取远程 API 地址、Key 和模型 ID 作为预填值；点“保存并连接”后才固定写入 `remote.json`。API Key 以明文保存在这两个位置（OpenCode/Codex 配置以及 `remote.json`），请保护当前用户的 Windows 账户和文件权限；界面和说明中只显示掩码。
+If the file does not exist on first use, the tab reads the remote API address, key, and model ID from saved OpenCode or Codex settings as prefill values. Clicking **Save and connect** persists them in `remote.json`. The API key is stored as plain text in the OpenCode/Codex configs and `remote.json`; protect the Windows account and file permissions. The GUI and documentation only ever show a mask.
 
-## SSH 容器硬启停（可选）
+## Optional SSH hard container control
 
-远端只需要一个**非长驻**的固定动作脚本，不需要自定义守护进程，也不新增监听端口。它的输入只有 `status`、`start`、`stop`，操作固定的：
+The remote side needs only one **non-daemon** fixed-action script. There is no custom daemon and no new listening port. Its only accepted inputs are `status`, `start`, and `stop`, operating on fixed paths and names:
 
-- Compose 文件：`/srv/radiance/compose.yaml`
-- Compose 项目：`radiance-qwen4`
-- 服务：`radiance`
-- 容器：`radiance-qwen4`
+- Compose file: `/srv/radiance/compose.yaml`
+- Compose project: `radiance-qwen4`
+- Service: `radiance`
+- Container: `radiance-qwen4`
 
-前提是远端已安装 Docker 与 Compose 插件，且 SSH 用户（部署中为 `stliu`）有执行 `docker` 的权限（通常在 `docker` 组中）。不需要给该 SSH 用户无密码 sudo：容器操作由该用户直接调用 Docker，安装固定脚本时才需要一次 sudo。
+Prerequisites: Docker and the Compose plugin are installed, and the SSH user (in this deployment, `stliu`) can run `docker`, usually via the `docker` group. That user does not need passwordless sudo: the SSH connection calls Docker directly as that user, and sudo is needed only once to install the helper script.
 
-### 一次性安装
+### One-time setup
 
-1. 在当前 Windows 用户下生成专用无口令 Ed25519 密钥，并用 NTFS ACL 收紧为当前用户读写（仅保留 SYSTEM/Administrators 的受信任显式条目，不继承其他用户权限）：
+1. Generate a dedicated passphrase-less Ed25519 key for the current Windows user and tighten its NTFS ACL. Only the current user needs write access; the trusted SYSTEM/Administrators entries may remain. Do not commit the private key or share it.
 
    ```powershell
    ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\pyagentdeck_radiance" -N '""' -C pyagentdeck-radiance
    icacls "$env:USERPROFILE\.ssh\pyagentdeck_radiance" /inheritance:r /grant:r "$($env:USERNAME):(F)"
    ```
 
-   如果 PowerShell 对空口令参数的传递有问题，可在 `cmd.exe` 或用 Python `subprocess` 参数数组调用同样的 `ssh-keygen`。不要把私钥提交到仓库或发给他人。
+   If PowerShell has trouble passing the empty passphrase, run the same `ssh-keygen` through `cmd.exe` or a Python `subprocess` argument list.
 
-2. 把主机公钥核对后加入当前用户的 `known_hosts`，必须比对可信指纹。部署里已核对的 30.228 ed25519 指纹是：
+2. Verify the host public key against a trusted fingerprint and add it to the current user's `known_hosts`. The verified ed25519 fingerprint for the 30.228 deployment is:
 
    `SHA256:mXr+eEEsQXE8DPCEm7nAo5+gFEi9OMGEn/0JqWBYwW4`
 
-   主机公钥可以从可信的服务器控制台读取 `/etc/ssh/ssh_host_ed25519_key.pub`，再用 `ssh-keygen -lf` 核对。不要因为主机密钥不匹配就绕过 `StrictHostKeyChecking=yes`。
+   Read the host key from the server console at `/etc/ssh/ssh_host_ed25519_key.pub` and check it with `ssh-keygen -lf`. Do not bypass `StrictHostKeyChecking=yes` when a host key does not match.
 
-3. 把 `remote/radiance-control.sh` 安装为 root 拥有、模式 `0755` 的 `/usr/local/sbin/pyagentdeck-radiance`。例如在能登录服务器并执行 sudo 的地方：
+3. Install `remote/radiance-control.sh` as `/usr/local/sbin/pyagentdeck-radiance`, owned by root, mode `0755`. For example, from a machine that can log in and run sudo:
 
    ```sh
    scp remote/radiance-control.sh stliu@192.0.2.10:/tmp/radiance-control.sh
@@ -101,39 +101,40 @@ SSH 和远端脚本都无法启动一台已经关机的主机。主机断电后�
    rm /tmp/radiance-control.sh
    ```
 
-4. 在远端 `~/.ssh/authorized_keys` 中只添加一行（用第 1 步生成的 `.pub` 内容替换 `ssh-ed25519 ...`）：
+4. Add exactly one line to `~/.ssh/authorized_keys` on the server, replacing `ssh-ed25519 ...` with the public key generated in step 1:
 
    ```text
    restrict,command="/usr/local/sbin/pyagentdeck-radiance" ssh-ed25519 AAAA... pyagentdeck-radiance
    ```
 
-   `restrict` 关闭 pty、端口转发和 agent 转发；`command=` 让任何客户端请求都交给固定脚本处理。脚本校验 `SSH_ORIGINAL_COMMAND`，只允许 `/usr/local/sbin/pyagentdeck-radiance status|start|stop`；其他动作返回 `{"ok":false,"error":"action not allowed"}`。
+   `restrict` disables PTY, port forwarding, and agent forwarding; `command=` makes every client request go to the fixed script. The script validates `SSH_ORIGINAL_COMMAND` and allows only `/usr/local/sbin/pyagentdeck-radiance status|start|stop`; other actions return `{"ok":false,"error":"action not allowed"}`.
 
-5. 用安装的公钥验证状态，不输出任何密钥：
+5. Verify the installed public key without printing any secrets:
 
    ```powershell
    ssh -i "$env:USERPROFILE\.ssh\pyagentdeck_radiance" -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes stliu@192.0.2.10 "/usr/local/sbin/pyagentdeck-radiance status"
    ```
 
-   回复应是类似 `{"ok":true,"state":"running","health":"healthy","exit_code":0}` 的 JSON。即使公钥泄露，它也只能启动、停止或查看这个固定容器，不能执行任意 shell 命令。
+   The reply should look like `{"ok":true,"state":"running","health":"healthy","exit_code":0}`. Even if the key leaks, it can only start, stop, or inspect this fixed container; it cannot run arbitrary shell commands.
 
-临时 SSH 登录密码只用于最初安装固定脚本和公钥；PyAgentDeck 不保存 SSH 密码，运行期只使用专用私钥和已固定的主机密钥。
+Temporary SSH login passwords are used only for the initial helper/public-key installation. PyAgentDeck does not store an SSH password; runtime control uses only the dedicated private key and the pinned host key.
 
-## 状态、失败与恢复
+## Status, failures, and recovery
 
-- **API 正常、模型 `cold`**：页面显示“模型已卸载”，显存释放；不显示旧占用。下一次推理请求由 Radiance 按需加载，这是软停的预期行为。
-- **API 不可达、SSH 可用**：页面约每 5 秒查询一次容器状态，并区分“容器已停止”“容器运行中，但 API 不可达”“容器重启中”“容器不存在”。
-- **硬停后启动**：容器状态从 `exited` 变 `running`，Radiance 先处于 `health: starting`，模型加载完成（约十几秒到几十秒）后恢复为 `运行中`。启动期间模型按钮禁用，直到 fleet 读到模型状态。
-- **SSH 私钥缺失或主机密钥/公钥认证失败**：页面显示具体原因，容器按钮保持禁用；请按上方步骤重新安装/核对，不要改用保存密码。
-- **API Key 泄露或更换**：在 Radiance 服务和两个客户端配置以及 `remote.json` 中同步更换；本工具不会把 Key 记录到日志。
-- **页面显示模型不存在**：检查 `/admin/fleet` 中的模型 ID 是否与配置一致；虚拟 ID（别名池）不能直接作为管理动作的目标，应使用实际模型 ID。
+- **API online, model `cold`**: The page shows "Model unloaded (VRAM released)" and no stale VRAM usage. The next inference request may load it on demand; this is expected soft-stop behavior.
+- **API unreachable, SSH usable**: The page checks container state about every 5 seconds and distinguishes "Container stopped", "Container running, but API unreachable", "Container restarting", and "Container not found".
+- **Hard stop followed by start**: Container state moves from `exited` to `running`; Radiance first reports `health: starting`, then the model becomes Running after its load completes (usually tens of seconds). Model buttons stay disabled until `/admin/fleet` reports the model state.
+- **Missing private key, host-key mismatch, or public-key failure**: The page shows the specific reason and keeps container buttons disabled. Reinstall or verify the setup above; do not switch to saving passwords.
+- **API-key rotation or leak**: Update Radiance, both client configs, and `remote.json`. This tool never writes the key to logs.
+- **The page says the model was not found**: Compare the configured model ID with `/admin/fleet`. A virtual ID (an alias pool) cannot be an admin-action target; use the actual model ID.
 
-## 测试
+## Test commands
 
 ```powershell
 python -I -B -X utf8 scripts\test_remote_control.py
 python -I -B -X utf8 scripts\test_remote_api.py
 python -I -B -X utf8 scripts\test_llama_tools.py
+python -I -B -X utf8 scripts\test_i18n.py
 ```
 
-远程控制测试只用本机假 HTTP 服务和 mock 的 `subprocess.run`，不需要真实 SSH、密钥或外部网络；会覆盖管理根地址推导、`/admin/fleet` 各状态、加载/卸载的 `200/202/401/404/409/503`、上下文/显存/进度格式、SSH 参数和固定动作、私钥/主机校验错误、状态渲染、确认提示、按钮锁定和恢复。
+The remote-control tests use only a local fake HTTP server and mocked `subprocess.run` calls; they need no real SSH, keys, or external network. They cover admin-root derivation, all `/admin/fleet` states, load/unload `200/202/401/404/409/503`, VRAM/progress formatting, SSH arguments and fixed actions, private-key/host-key errors, status rendering, confirmations, button locking, and recovery.

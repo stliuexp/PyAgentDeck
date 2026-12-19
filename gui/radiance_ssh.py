@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 
+from i18n import tr
+
 SSH_ACTIONS = ("status", "start", "stop")
 REMOTE_SCRIPT = "/usr/local/sbin/pyagentdeck-radiance"
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
@@ -36,19 +38,19 @@ class SshDockerController:
 
     def validate(self):
         if not HOST_RE.fullmatch(self.host):
-            raise SshError("SSH 主机名或 IP 不合法", kind="invalid")
+            raise SshError(tr("SSH host name or IP is invalid"), kind="invalid")
         if not USER_RE.fullmatch(self.user):
-            raise SshError("SSH 用户名不合法", kind="invalid")
+            raise SshError(tr("SSH user name is invalid"), kind="invalid")
         try:
             self.port = int(self.port)
         except (TypeError, ValueError):
-            raise SshError("SSH 端口必须是 1 到 65535 的整数", kind="invalid") from None
+            raise SshError(tr("SSH port must be an integer from 1 to 65535"), kind="invalid") from None
         if not 1 <= self.port <= 65535:
-            raise SshError("SSH 端口必须是 1 到 65535 的整数", kind="invalid")
+            raise SshError(tr("SSH port must be an integer from 1 to 65535"), kind="invalid")
         if not os.path.isfile(self.key_path):
-            raise SshError("找不到 SSH 私钥文件：%s" % self.key_path, kind="config")
+            raise SshError(tr("SSH private key file not found: %s") % self.key_path, kind="config")
         if not os.path.isfile(self.known_hosts_path):
-            raise SshError("找不到 known_hosts 文件：%s" % self.known_hosts_path, kind="config")
+            raise SshError(tr("known_hosts file not found: %s") % self.known_hosts_path, kind="config")
 
     def _ssh_exe(self):
         exe = shutil.which("ssh")
@@ -57,12 +59,12 @@ class SshDockerController:
             if os.path.isfile(candidate):
                 return candidate
         if not exe:
-            raise SshError("找不到 OpenSSH 客户端 ssh.exe", kind="config")
+            raise SshError(tr("OpenSSH client ssh.exe not found"), kind="config")
         return exe
 
     def command(self, action):
         if action not in SSH_ACTIONS:
-            raise SshError("不支持的 SSH 容器动作：%s" % action, kind="invalid")
+            raise SshError(tr("Unsupported SSH container action: %s") % action, kind="invalid")
         self.validate()
         return [
             self._ssh_exe(),
@@ -84,14 +86,14 @@ class SshDockerController:
     def _ssh_error(self, text):
         lowered = text.lower()
         if "host key verification failed" in lowered or "remote host identification has changed" in lowered:
-            return SshError("SSH 主机密钥校验失败；请核对 known_hosts 中的 30.228 指纹", kind="hostkey")
+            return SshError(tr("SSH host key verification failed; check the pinned 30.228 fingerprint in known_hosts"), kind="hostkey")
         if "permission denied" in lowered or "no supported authentication methods" in lowered:
-            return SshError("SSH 公钥认证失败；请检查专用密钥和远端 authorized_keys", kind="auth")
+            return SshError(tr("SSH public-key authentication failed; check the dedicated key and remote authorized_keys"), kind="auth")
         if any(marker in lowered for marker in (
                 "could not resolve hostname", "connection refused", "timed out", "connection closed by",
                 "network is unreachable", "no route to host", "connection reset")):
-            return SshError("SSH 无法连接目标主机：%s" % text[:240], kind="network")
-        return SshError("SSH 容器动作失败：%s" % (text[:240] or "没有详细信息"), kind="error")
+            return SshError(tr("SSH could not connect to the host: %s") % text[:240], kind="network")
+        return SshError(tr("SSH container action failed: %s") % (text[:240] or tr("no details")), kind="error")
 
     def run(self, action, timeout):
         try:
@@ -102,11 +104,11 @@ class SshDockerController:
             done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                   timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except FileNotFoundError:
-            raise SshError("找不到 OpenSSH 客户端 ssh.exe", kind="config") from None
+            raise SshError(tr("OpenSSH client ssh.exe not found"), kind="config") from None
         except subprocess.TimeoutExpired:
-            raise SshError("SSH 容器动作超时（%s）" % action, kind="timeout") from None
+            raise SshError(tr("SSH container action timed out (%s)") % action, kind="timeout") from None
         except OSError as err:
-            raise SshError("无法运行 ssh.exe：%s" % err, kind="error") from None
+            raise SshError(tr("Cannot run ssh.exe: %s") % err, kind="error") from None
         stdout = (done.stdout or "").strip()
         stderr = (done.stderr or "").strip()
         payload = None
@@ -129,14 +131,14 @@ class SshDockerController:
                     "connection reset")):
                 raise self._ssh_error(stderr or stdout)
             if isinstance(payload, dict) and payload.get("error"):
-                raise SshError("远端容器脚本失败：%s" % detail[:240], kind="remote")
+                raise SshError(tr("Remote container script failed: %s") % detail[:240], kind="remote")
             if stderr:
-                raise SshError("SSH 容器动作失败：%s" % stderr[:240], kind="error")
-            raise SshError("远端容器脚本失败：%s" % (detail[:240] or "退出代码 %d" % done.returncode), kind="remote")
+                raise SshError(tr("SSH container action failed: %s") % stderr[:240], kind="error")
+            raise SshError(tr("Remote container script failed: %s") % (detail[:240] or tr("exit code %d") % done.returncode), kind="remote")
         if not isinstance(payload, dict):
-            raise SshError("远端控制脚本返回的不是 JSON", kind="invalid")
+            raise SshError(tr("Remote control script did not return JSON"), kind="invalid")
         if not payload.get("ok"):
-            raise SshError(str(payload.get("error") or "远端控制脚本拒绝了动作")[:240], kind="remote")
+            raise SshError(str(payload.get("error") or tr("Remote control script rejected the action"))[:240], kind="remote")
         return payload
 
     def status(self, timeout=8):

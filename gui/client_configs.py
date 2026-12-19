@@ -10,6 +10,7 @@ import re
 import urllib.parse
 import urllib.request
 
+from i18n import tr
 from jsonc import ConfigError, Doc
 from toml_edit import TomlDoc
 
@@ -45,7 +46,7 @@ def normalize_base(url):
     """OpenAI-compatible clients call <base>/chat/completions and <base>/responses, so /v1 belongs in it."""
     parts = urllib.parse.urlsplit(url.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ConfigError("API 地址要以 http:// 开头，例如 http://127.0.0.1:9931/v1")
+        raise ConfigError(tr("API address must start with http://, for example http://127.0.0.1:9931/v1"))
     path = parts.path.rstrip("/")
     if not path.endswith("/v1"):
         path += "/v1"
@@ -54,11 +55,11 @@ def normalize_base(url):
 
 def check_ids(provider, model):
     """provider and model become one `provider/model` name, so neither may hold a slash or spaces."""
-    for label, value in (("provider ID", provider), ("模型 ID", model)):
+    for label, value in (("provider ID", provider), (tr("Model ID"), model)):
         if not value or "/" in value or value.split() != [value]:
-            raise ConfigError("%s 不能为空，也不能含斜杠或空格" % label)
+            raise ConfigError(tr("%s cannot be empty or contain slashes or spaces") % label)
     if not BARE_KEY.fullmatch(provider):
-        raise ConfigError("provider ID 只能由字母、数字、下划线和连字符组成（Codex 用它作表名）")
+        raise ConfigError(tr("provider ID may contain only letters, digits, underscores and hyphens (Codex uses it as a table name)"))
 
 
 def query_service(base, timeout=3.0, api_key=""):
@@ -159,7 +160,7 @@ def write_opencode(path, cfg):
     pid, mid = cfg["provider"], cfg["model"]
     old = doc.get(("providers", pid))
     if old is not None and not isinstance(old, dict):
-        raise ConfigError("配置里的 providers.%s 不是一个对象，请先手动处理它" % pid)
+        raise ConfigError(tr("providers.%s in the configuration is not an object; fix it manually first") % pid)
     old = old or {}
     models = dict(old["models"]) if isinstance(old.get("models"), dict) else {}
     model = dict(models[mid]) if isinstance(models.get(mid), dict) else {}
@@ -263,9 +264,9 @@ def write_codex(path, cfg):
     try:
         context, compact = int(cfg["context"]), int(cfg["compact"])
     except ValueError:
-        raise ConfigError("上下文窗口和自动压缩阈值要填整数")
+        raise ConfigError(tr("Context window and auto-compact limit must be integers"))
     if context <= 0 or compact <= 0 or compact >= context:
-        raise ConfigError("上下文窗口和自动压缩阈值要是正整数，并且阈值小于上下文窗口")
+        raise ConfigError(tr("Context window and auto-compact limit must be positive integers, with the limit below the context window"))
     doc = TomlDoc.load(path)
     doc.set_key("model", cfg["model"])
     doc.set_key("model_provider", cfg["provider"])

@@ -6,6 +6,7 @@ import sys
 import urllib.parse
 
 from client_configs import codex_default_path, opencode_default_path, read_codex, read_opencode
+from i18n import tr
 
 
 class ProfileError(Exception):
@@ -40,7 +41,7 @@ def default_profile_path():
 def normalize_profile(raw):
     """Return a copy with the known fields and types, preserving no unknown keys."""
     if not isinstance(raw, dict):
-        raise ProfileError("远程服务配置必须是一个 JSON 对象")
+        raise ProfileError(tr("Remote service profile must be a JSON object"))
     profile = blank_profile()
     for key in ("base_url", "api_key", "model"):
         value = raw.get(key, "")
@@ -55,9 +56,9 @@ def normalize_profile(raw):
         try:
             port = int(ssh.get("port", 22))
         except (TypeError, ValueError):
-            raise ProfileError("SSH 端口必须是 1 到 65535 的整数") from None
+            raise ProfileError(tr("SSH port must be an integer from 1 to 65535")) from None
         if not 1 <= port <= 65535:
-            raise ProfileError("SSH 端口必须是 1 到 65535 的整数")
+            raise ProfileError(tr("SSH port must be an integer from 1 to 65535"))
         profile["ssh"]["port"] = port
     return profile
 
@@ -87,7 +88,7 @@ def load_profile(path=None):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as err:
-        raise ProfileError("读取远程服务配置失败：%s" % err) from None
+        raise ProfileError(tr("Failed to read remote service profile: %s") % err) from None
     return normalize_profile(raw)
 
 
@@ -110,7 +111,7 @@ def save_profile(path, profile):
                 os.remove(tmp)
         except OSError:
             pass
-        raise ProfileError("保存远程服务配置失败：%s" % err) from None
+        raise ProfileError(tr("Failed to save remote service profile: %s") % err) from None
     return profile
 
 

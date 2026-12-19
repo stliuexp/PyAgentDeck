@@ -8,6 +8,8 @@ import copy
 import json
 import re
 
+from i18n import tr
+
 try:
     import tomllib
 except ImportError:  # pragma: no cover - Python before 3.11 has no tomllib
@@ -137,11 +139,11 @@ class TomlDoc:
 
     def plain(self):
         if tomllib is None:
-            raise TomlError("读写 TOML 文件需要 Python 3.11 或更新的版本")
+            raise TomlError(tr("Reading/writing TOML files requires Python 3.11 or newer"))
         try:
             return tomllib.loads(self.text)
         except tomllib.TOMLDecodeError as err:
-            raise TomlError("文件不是合法的 TOML：%s" % err)
+            raise TomlError(tr("File is not valid TOML: %s") % err)
 
     def get(self, path):
         node = self.plain()
@@ -279,13 +281,13 @@ class TomlDoc:
 
     def _commit(self, text, expected):
         if tomllib is None:
-            raise TomlError("读写 TOML 文件需要 Python 3.11 或更新的版本")
+            raise TomlError(tr("Reading/writing TOML files requires Python 3.11 or newer"))
         try:
             ok = tomllib.loads(text) == expected
         except tomllib.TOMLDecodeError:
             ok = False
         if not ok:
-            raise TomlError("无法在保留文件其余部分的情况下写入，请手动编辑这个文件")
+            raise TomlError(tr("Cannot write while preserving the rest of the file; edit it manually"))
         if not text.endswith("\n"):
             text += self.nl
         self.text = text
