@@ -1,0 +1,15 @@
+# This folder is a local deployment: only the tool's own files belong in the repository.
+# Models, llama.cpp builds, logs, benchmark data and everything else stay out.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/llama_tools.cmd
+!/serve.cmd
+!/serve.ps1
+!/gui/
+/gui/*
+!/gui/*.py
+!/scripts/
+/scripts/*
+!/scripts/test_llama_tools.py
