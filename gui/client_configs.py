@@ -98,6 +98,23 @@ def _mapping(value, key):
     return item if isinstance(item, dict) else {}
 
 
+def _model_reference(value):
+    """(providerID, model, variant) for OpenCode's string or object default model."""
+    if isinstance(value, str) and "/" in value:
+        provider, model = value.split("/", 1)
+        return provider, model, None
+    if isinstance(value, dict) and isinstance(value.get("providerID"), str) \
+            and isinstance(value.get("model"), str):
+        variant = value.get("variant")
+        return value["providerID"], value["model"], variant if isinstance(variant, str) else None
+    return None
+
+
+def _same_model(value, provider, model):
+    reference = _model_reference(value)
+    return bool(reference and reference[:2] == (provider, model))
+
+
 def _is_local(base):
     return (urllib.parse.urlsplit(base).hostname or "") in LOCAL_HOSTS
 
@@ -118,6 +135,7 @@ def read_opencode(path):
     doc = Doc.load(path)
     providers = _mapping(doc.plain(), "providers")
     default = doc.get(("model",))
+    reference = _model_reference(default)
 
     def first_match(order):
         for pid in order:
@@ -126,7 +144,7 @@ def read_opencode(path):
                 return pid, entry
         return None, None
 
-    wanted = default.split("/")[0] if isinstance(default, str) and "/" in default else None
+    wanted = reference[0] if reference else None
     order = ([wanted] if wanted in providers else []) + [
         pid for pid, entry in providers.items()
         if _is_local(_mapping(entry, "settings").get("baseURL", ""))
@@ -135,10 +153,13 @@ def read_opencode(path):
     if pid is None:
         return None
     models = _mapping(entry, "models")
-    mid = next(iter(models), OPENCODE_DEFAULTS["model"])
+    mid = reference[1] if reference and reference[0] == pid and reference[1] in models \
+        else next(iter(models), OPENCODE_DEFAULTS["model"])
     model = models.get(mid) if isinstance(models.get(mid), dict) else {}
     limit = _mapping(model, "limit")
     thinking = _mapping(_mapping(model, "body"), "chat_template_kwargs").get("enable_thinking", True)
+    effort = _mapping(model, "settings").get("reasoningEffort")
+    no_think = thinking is False or (isinstance(effort, str) and effort.strip().lower() in ("none", "minimal"))
     return {
         "base": _mapping(entry, "settings").get("baseURL", ""),
         "api_key": _mapping(entry, "settings").get("apiKey", "") or "",
@@ -147,8 +168,8 @@ def read_opencode(path):
         "name": model.get("name", OPENCODE_DEFAULTS["name"]),
         "context": limit.get("context", OPENCODE_DEFAULTS["context"]),
         "output": limit.get("output", OPENCODE_DEFAULTS["output"]),
-        "no_think": thinking is False,
-        "default": default == "%s/%s" % (pid, mid),
+        "no_think": no_think,
+        "default": bool(reference and reference[:2] == (pid, mid)),
     }
 
 
@@ -164,15 +185,60 @@ def write_opencode(path, cfg):
     old = old or {}
     models = dict(old["models"]) if isinstance(old.get("models"), dict) else {}
     model = dict(models[mid]) if isinstance(models.get(mid), dict) else {}
+    capabilities = dict(model.get("capabilities")) if isinstance(model.get("capabilities"), dict) else {}
+    capabilities.update({"tools": True, "input": ["text", "image"], "output": ["text"]})
+    model_settings = dict(model.get("settings")) if isinstance(model.get("settings"), dict) else {}
+    variants = model.get("variants") if isinstance(model.get("variants"), list) else []
+    variant_ids = {item.get("id") for item in variants if isinstance(item, dict)}
+    reasoning = bool(variants or capabilities.get("reasoning") not in (None, False)
+                     or "reasoningEffort" in model_settings)
     model.update({
         "name": cfg["name"],
-        "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]},
+        "capabilities": capabilities,
         "limit": {"context": cfg["context"], "output": cfg["output"]},
     })
+    default_value = doc.get(("model",))
+    default_is_ours = isinstance(default_value, dict) and _same_model(default_value, pid, mid)
+    if default_is_ours:
+        default_value = dict(default_value)
+
+    def choose_variant(good, fallback):
+        if not default_is_ours:
+            return
+        if good in variant_ids:
+            default_value["variant"] = good
+        elif fallback:
+            default_value.pop("variant", None)
+
     if cfg["no_think"]:
-        model["body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        if reasoning:
+            # OpenCode injects a reasoning effort for these models, and Radiance's Qwen4
+            # template rejects that together with enable_thinking=false. Use the supported
+            # "none" effort (and matching variant) instead of writing the conflicting body.
+            model_settings["reasoningEffort"] = "none"
+            choose_variant("none", True)
+            body = dict(model["body"]) if isinstance(model.get("body"), dict) else {}
+            template = dict(body.get("chat_template_kwargs")) if isinstance(body.get("chat_template_kwargs"), dict) else {}
+            template.pop("enable_thinking", None)
+            if template:
+                body["chat_template_kwargs"] = template
+            else:
+                body.pop("chat_template_kwargs", None)
+            if body:
+                model["body"] = body
+            else:
+                model.pop("body", None)
+        else:
+            model["body"] = {"chat_template_kwargs": {"enable_thinking": False}}
     else:
         model.pop("body", None)
+        if reasoning and model_settings.get("reasoningEffort") in ("none", "minimal"):
+            model_settings["reasoningEffort"] = "low"
+            choose_variant("low", True)
+    if model_settings:
+        model["settings"] = model_settings
+    else:
+        model.pop("settings", None)
     models[mid] = model
     entry = dict(old)
     settings = dict(_mapping(old, "settings"), baseURL=cfg["base"])
@@ -190,8 +256,12 @@ def write_opencode(path, cfg):
     doc.set(("providers", pid), entry)
     ref = "%s/%s" % (pid, mid)
     if cfg["default"]:
-        doc.set(("model",), ref)
-    elif doc.get(("model",)) == ref:
+        original = doc.get(("model",))
+        if not (isinstance(original, dict) and _same_model(original, pid, mid)):
+            doc.set(("model",), ref)
+        elif default_value != original:
+            doc.set(("model",), default_value)
+    elif _same_model(doc.get(("model",)), pid, mid):
         doc.delete(("model",))
     save_text(doc.text, path)
 
@@ -206,7 +276,7 @@ def remove_opencode(path, provider, model):
         doc.delete(("providers", provider))
     if not doc.get(("providers",)):
         doc.delete(("providers",))
-    if doc.get(("model",)) == "%s/%s" % (provider, model):
+    if _same_model(doc.get(("model",)), provider, model):
         doc.delete(("model",))
     save_text(doc.text, path)
     return True

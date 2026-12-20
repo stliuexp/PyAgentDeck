@@ -468,6 +468,70 @@ write(small, '{"model": "llamacpp/qwen4-35b-a3b", "providers": {"llamacpp": {"mo
 remove_opencode(small, "llamacpp", "qwen4-35b-a3b")
 check("remove: empty providers block and model line go too", plain(read(small)) == {}, read(small))
 
+# An OpenCode v2 model object (with a reasoning variant) must stay a valid default
+# through read/write/remove; removing its provider must not leave a dangling model object.
+reasoning_value = {
+    "$schema": "https://opencode.ai/config.json",
+    "model": {"providerID": "radiance", "model": "qwen4-35b-a3b", "variant": "low"},
+    "providers": {"radiance": {
+        "name": "9700x2 Radiance (Qwen4 35B A3B)",
+        "package": "@opencode/ai/providers/openai-compatible",
+        "settings": {"baseURL": "http://192.168.30.228:8000/v1", "apiKey": "test-secret"},
+        "models": {"qwen4-35b-a3b": {
+            "name": "9700x2 Radiance (Qwen4 35B A3B)",
+            "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"],
+                             "reasoning": {"supported": True, "effort": ["none", "low", "high", "xhigh"]}},
+            "settings": {"reasoningEffort": "low"},
+            "limit": {"context": 1048576, "output": 8192},
+            "variants": [{"id": "none", "settings": {"reasoningEffort": "none"}},
+                         {"id": "low", "settings": {"reasoningEffort": "low"}},
+                         {"id": "high", "settings": {"reasoningEffort": "high"}}],
+        }},
+    }},
+}
+reasoning_path = os.path.join(folder, "reasoning.jsonc")
+write(reasoning_path, json.dumps(reasoning_value, ensure_ascii=False, indent=2))
+reasoning_found = read_opencode(reasoning_path)
+check("object default: read recognizes model object and active variant",
+      reasoning_found["provider"] == "radiance" and reasoning_found["model"] == "qwen4-35b-a3b"
+      and reasoning_found["default"] is True and reasoning_found["no_think"] is False, reasoning_found)
+write_opencode(reasoning_path, dict(reasoning_found, name="9700x2 Radiance (Qwen4 35B A3B)"))
+data = plain(read(reasoning_path))
+model = data["providers"]["radiance"]["models"]["qwen4-35b-a3b"]
+check("object default: write preserves variant, reasoning capability, settings and variants",
+      data["model"] == {"providerID": "radiance", "model": "qwen4-35b-a3b", "variant": "low"}
+      and model["capabilities"]["reasoning"]["effort"] == ["none", "low", "high", "xhigh"]
+      and model["settings"]["reasoningEffort"] == "low"
+      and [item["id"] for item in model["variants"]] == ["none", "low", "high"], data)
+
+write_opencode(reasoning_path, dict(reasoning_found, no_think=True))
+data = plain(read(reasoning_path))
+model = data["providers"]["radiance"]["models"]["qwen4-35b-a3b"]
+check("reasoning model: disable thinking uses the none variant, not conflicting enable_thinking",
+      data["model"]["variant"] == "none" and model["settings"]["reasoningEffort"] == "none"
+      and "body" not in model and model["capabilities"]["reasoning"]["supported"] is True, data)
+check("reasoning model: reading no-think state and default object still works",
+      read_opencode(reasoning_path)["no_think"] is True and read_opencode(reasoning_path)["default"] is True,
+      read_opencode(reasoning_path))
+write_opencode(reasoning_path, dict(reasoning_found, no_think=False))
+data = plain(read(reasoning_path))
+model = data["providers"]["radiance"]["models"]["qwen4-35b-a3b"]
+check("reasoning model: enabling thinking returns to the low variant",
+      data["model"]["variant"] == "low" and model["settings"]["reasoningEffort"] == "low"
+      and "body" not in model, data)
+
+write_opencode(reasoning_path, dict(reasoning_found, default=False))
+check("object default: clearing default removes the whole model object",
+      "model" not in plain(read(reasoning_path)) and read_opencode(reasoning_path)["default"] is False,
+      plain(read(reasoning_path)))
+
+remove_value = os.path.join(folder, "reasoning-remove.jsonc")
+write(remove_value, json.dumps(reasoning_value, ensure_ascii=False, indent=2))
+check("object default: remove removes the default model object referencing the provider",
+      remove_opencode(remove_value, "radiance", "qwen4-35b-a3b") is True
+      and plain(read(remove_value)) == {"$schema": "https://opencode.ai/config.json"}
+      and read_opencode(remove_value) is None, read(remove_value))
+
 check("address: adds /v1", normalize_base("http://127.0.0.1:9931") == "http://127.0.0.1:9931/v1")
 check("address: keeps a longer path", normalize_base("http://host:8080/api/v1/") == "http://host:8080/api/v1")
 check("address: rejects junk", isinstance(catch(lambda: normalize_base("localhost:9931")), ConfigError))

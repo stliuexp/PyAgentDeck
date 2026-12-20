@@ -43,7 +43,7 @@ The context reader accepts llama.cpp's `data[].meta.n_ctx`, Radiance's `data[].m
 
 ### What gets written
 
-- **OpenCode**: `providers.<provider>.settings.baseURL` and `settings.apiKey`, the model under `providers.<provider>.models`, and the top-level `model`. A remote provider is loaded back into the tab as well: the default model's provider is preferred, then local servers, then the first provider with a `baseURL`.
+- **OpenCode**: `providers.<provider>.settings.baseURL` and `settings.apiKey`, the model under `providers.<provider>.models`, and the top-level `model`. A remote provider is loaded back into the tab as well: the default model's provider is preferred, then local servers, then the first provider with a `baseURL`. Both string (`provider/model`) and v2 object (`providerID`/`model`/`variant`) default models are recognized; saving preserves an object, its variant, reasoning capabilities, settings, and variants. For a reasoning-capable model, disabling thinking selects the `none` effort/variant instead of writing a conflicting `enable_thinking: false`. Removing a provider also removes a default model object that referenced it.
 - **Codex**: the top-level `model`, `model_provider`, `model_context_window` and `model_auto_compact_token_limit`, plus `[model_providers.<provider>]` with `base_url` and `experimental_bearer_token`. `web_search = "disabled"` is added because Radiance serves function tools but not Codex's OpenAI-hosted `web_search` tool.
 - Leaving **API Key** blank keeps the provider keyless and removes a previously saved key from that provider entry. The key is stored as plain text in the user's config files; it is masked in the GUI file preview.
 
