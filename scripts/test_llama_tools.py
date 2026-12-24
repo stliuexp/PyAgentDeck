@@ -532,6 +532,36 @@ check("object default: remove removes the default model object referencing the p
       and plain(read(remove_value)) == {"$schema": "https://opencode.ai/config.json"}
       and read_opencode(remove_value) is None, read(remove_value))
 
+# Muse-Glimmer has vision/video input and low/medium/high/xhigh reasoning, with no
+# supported "none" variant. Saving must keep those capabilities and refuse an
+# impossible disable-thinking request without rewrites.
+muse_value = json.loads(json.dumps(reasoning_value))
+muse_model = muse_value["providers"]["radiance"]["models"]["qwen4-35b-a3b"]
+muse_model["capabilities"].update({
+    "input": ["text", "image", "video"],
+    "reasoning": {"supported": True, "effort": ["low", "medium", "high", "xhigh"]},
+})
+muse_model["settings"] = {"reasoningEffort": "medium"}
+muse_model["variants"] = [{"id": name, "settings": {"reasoningEffort": name}}
+                          for name in ("low", "medium", "high", "xhigh")]
+muse_value["model"]["variant"] = "medium"
+muse_path = os.path.join(folder, "muse-glimmer.jsonc")
+write(muse_path, json.dumps(muse_value, ensure_ascii=False, indent=2))
+muse_found = read_opencode(muse_path)
+write_opencode(muse_path, dict(muse_found, name="Muse-Glimmer 1.5 30B"))
+muse_before = read(muse_path)
+muse_after = plain(muse_before)["providers"]["radiance"]["models"]["qwen4-35b-a3b"]
+check("Muse-like model: save preserves video input, reasoning effort and variants",
+      muse_after["capabilities"]["input"] == ["text", "image", "video"]
+      and muse_after["capabilities"]["reasoning"]["effort"] == ["low", "medium", "high", "xhigh"]
+      and muse_after["settings"]["reasoningEffort"] == "medium"
+      and [item["id"] for item in muse_after["variants"]] == ["low", "medium", "high", "xhigh"]
+      and plain(muse_before)["model"]["variant"] == "medium", muse_after)
+rejected = catch(lambda: write_opencode(muse_path, dict(muse_found, no_think=True)))
+check("Muse-like model: unsupported disable-thinking is refused without touching the file",
+      isinstance(rejected, ConfigError) and "不支持关闭思考" in str(rejected)
+      and read(muse_path) == muse_before, (type(rejected).__name__, str(rejected), read(muse_path) == muse_before))
+
 check("address: adds /v1", normalize_base("http://127.0.0.1:9931") == "http://127.0.0.1:9931/v1")
 check("address: keeps a longer path", normalize_base("http://host:8080/api/v1/") == "http://host:8080/api/v1")
 check("address: rejects junk", isinstance(catch(lambda: normalize_base("localhost:9931")), ConfigError))

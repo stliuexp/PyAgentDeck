@@ -186,12 +186,18 @@ def write_opencode(path, cfg):
     models = dict(old["models"]) if isinstance(old.get("models"), dict) else {}
     model = dict(models[mid]) if isinstance(models.get(mid), dict) else {}
     capabilities = dict(model.get("capabilities")) if isinstance(model.get("capabilities"), dict) else {}
-    capabilities.update({"tools": True, "input": ["text", "image"], "output": ["text"]})
+    existing_input = capabilities.get("input")
+    input_modalities = existing_input if isinstance(existing_input, list) and existing_input and all(
+        isinstance(item, str) for item in existing_input) else ["text", "image"]
+    capabilities.update({"tools": True, "input": list(input_modalities), "output": ["text"]})
     model_settings = dict(model.get("settings")) if isinstance(model.get("settings"), dict) else {}
     variants = model.get("variants") if isinstance(model.get("variants"), list) else []
     variant_ids = {item.get("id") for item in variants if isinstance(item, dict)}
     reasoning = bool(variants or capabilities.get("reasoning") not in (None, False)
                      or "reasoningEffort" in model_settings)
+    reasoning_spec = capabilities.get("reasoning")
+    supported_efforts = [item.strip().lower() for item in reasoning_spec.get("effort", [])
+                         if isinstance(item, str)] if isinstance(reasoning_spec, dict) else []
     model.update({
         "name": cfg["name"],
         "capabilities": capabilities,
@@ -212,6 +218,8 @@ def write_opencode(path, cfg):
 
     if cfg["no_think"]:
         if reasoning:
+            if supported_efforts and not ({"none", "minimal"} & set(supported_efforts)):
+                raise ConfigError(tr("This model does not support disabling thinking; choose one of its reasoning variants instead."))
             # OpenCode injects a reasoning effort for these models, and Radiance's Qwen4
             # template rejects that together with enable_thinking=false. Use the supported
             # "none" effort (and matching variant) instead of writing the conflicting body.
@@ -233,8 +241,9 @@ def write_opencode(path, cfg):
     else:
         model.pop("body", None)
         if reasoning and model_settings.get("reasoningEffort") in ("none", "minimal"):
-            model_settings["reasoningEffort"] = "low"
-            choose_variant("low", True)
+            target = next((item for item in supported_efforts if item not in ("none", "minimal")), "low")
+            model_settings["reasoningEffort"] = target
+            choose_variant(target, True)
     if model_settings:
         model["settings"] = model_settings
     else:

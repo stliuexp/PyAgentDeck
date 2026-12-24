@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, "gui"))
 import llama_tools as app  # noqa: E402
 import remote_profile as rp  # noqa: E402
 from radiance_admin import (  # noqa: E402
-    RadianceClient, RadianceError, admin_base, find_model, human_bytes, model_detail,
+    RadianceClient, RadianceError, admin_base, find_model, human_bytes, llama_props_detail, model_detail,
 )
 from radiance_ssh import SshDockerController, SshError  # noqa: E402
 
@@ -52,6 +52,7 @@ class FakeRadiance:
         self.unload_mode = "ok"
         self.calls = []
         self.fail_auth = False
+        self.llama_mode = False
 
     def reset(self):
         with self.lock:
@@ -59,6 +60,7 @@ class FakeRadiance:
             self.unload_mode = "ok"
             self.calls.clear()
             self.fail_auth = False
+            self.llama_mode = False
 
 
 fake = FakeRadiance()
@@ -84,8 +86,24 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        if self.path == "/props":
+            if not self._auth():
+                return
+            self._json(200, {
+                "model_alias": "muse-glimmer-1.5-30b",
+                "model_path": "/srv/models/muse-glimmer/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                "default_generation_settings": {"n_ctx": 131072},
+                "total_slots": 1,
+                "modalities": {"vision": True, "video": True, "audio": False},
+                "chat_template_caps": {"reasoning_effort_levels": ["low", "medium", "high", "xhigh"]},
+                "build_info": "b13683-test",
+            })
+            return
         if self.path == "/admin/fleet":
             if not self._auth():
+                return
+            if fake.llama_mode:
+                self._json(404, {"error": {"message": "File Not Found"}})
                 return
             row = {"id": MODEL, "state": fake.state, "in_flight": 0, "waiting": 2,
                    "vram_bytes_by_card": {"0": 33428405824, "1": 33428405824}}
@@ -159,6 +177,18 @@ try:
     missing = catch(lambda: RadianceClient("http://127.0.0.1:%d/nope/v1" % server.server_address[1], KEY).fleet())
     check("fleet: 404 is reported as unavailable admin interface",
           isinstance(missing, RadianceError) and missing.kind == "not_found", (type(missing).__name__, str(missing)))
+    props = client.props()
+    llama_detail = llama_props_detail(props)
+    check("llama.cpp: /props is read with the same API key",
+          props.get("model_alias") == "muse-glimmer-1.5-30b", props)
+    check("llama.cpp: detail shows model, context, slots, inputs, reasoning and build",
+          "muse-glimmer-1.5-30b" in llama_detail and "上下文：131072" in llama_detail and "槽位：1" in llama_detail
+          and "输入：text, image, video" in llama_detail and "推理强度：low, medium, high, xhigh" in llama_detail
+          and "b13683-test" in llama_detail, llama_detail)
+    fake.llama_mode = True
+    llama_admin = catch(lambda: client.fleet())
+    check("llama.cpp: absent Radiance admin API is a 404 for fallback",
+          isinstance(llama_admin, RadianceError) and llama_admin.kind == "not_found", (type(llama_admin).__name__, str(llama_admin)))
 
     fake.reset()
     result = client.load_model(MODEL)
@@ -433,6 +463,27 @@ with tempfile.TemporaryDirectory() as folder:
         event("action_done", (False, "操作冲突：model is pinned"))
         check("tab: action errors are shown and buttons can recover",
               not tab.cooldown and tab.busy is None and "pinned" in tab.action_text.get(), tab.action_text.get())
+
+        muse_profile = rp.normalize_profile(dict(ssh_profile, model="muse-glimmer-1.5-30b"))
+        old_profile = tab.profile
+        tab.profile = muse_profile
+        tab._set_inputs(muse_profile)
+        event("llama_props", {
+            "model_alias": "muse-glimmer-1.5-30b", "default_generation_settings": {"n_ctx": 131072}, "total_slots": 1,
+            "modalities": {"vision": True, "video": True, "audio": False},
+            "chat_template_caps": {"reasoning_effort_levels": ["low", "medium", "high", "xhigh"]},
+            "build_info": "b13683-test",
+        })
+        check("tab: llama.cpp /props shows an online read-only status",
+              tab.state_text.get() == "运行中（llama.cpp）" and "上下文：131072" in tab.detail_text.get()
+              and "输入：text, image, video" in tab.detail_text.get()
+              and str(tab.load_button["state"]) == "disabled" and str(tab.unload_button["state"]) == "disabled",
+              (tab.state_text.get(), tab.detail_text.get()))
+        check("tab: llama.cpp backend disables Radiance-only SSH buttons",
+              str(tab.start_button["state"]) == "disabled" and str(tab.stop_button["state"]) == "disabled"
+              and "systemd" in tab.ssh_detail.get(), tab.ssh_detail.get())
+        tab.profile = old_profile
+        tab._set_inputs(old_profile)
     finally:
         tab.shutdown()
         root.destroy()
@@ -485,6 +536,40 @@ with tempfile.TemporaryDirectory() as folder:
         tab.shutdown()
         root.destroy()
         app.messagebox = old_boxes
+        server.shutdown()
+        server.server_close()
+    os.environ.pop("PYAGENTDECK_REMOTE_CONFIG", None)
+
+
+# A llama.cpp-only server has no Radiance admin API; the poll thread must fall back to /props.
+with tempfile.TemporaryDirectory() as folder:
+    os.environ["PYAGENTDECK_REMOTE_CONFIG"] = os.path.join(folder, "remote.json")
+    fake.reset()
+    fake.llama_mode = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    profile = rp.blank_profile()
+    profile.update(base_url="http://127.0.0.1:%d/v1" % server.server_address[1], api_key=KEY,
+                   model="muse-glimmer-1.5-30b")
+    rp.save_profile(os.environ["PYAGENTDECK_REMOTE_CONFIG"], profile)
+    root = app.tk.Tk()
+    root.withdraw()
+    tab = app.RemoteTab(root)
+    try:
+        end = time.time() + 6
+        while time.time() < end and tab.state_text.get() != "运行中（llama.cpp）":
+            root.update()
+            time.sleep(0.03)
+        check("live-fake: Radiance 404 falls back to llama.cpp /props status",
+              tab.state_text.get() == "运行中（llama.cpp）" and "muse-glimmer-1.5-30b" in tab.detail_text.get()
+              and "上下文：131072" in tab.detail_text.get(),
+              (tab.state_text.get(), tab.detail_text.get()))
+        check("live-fake: llama.cpp fallback keeps model edit buttons disabled",
+              str(tab.load_button["state"]) == "disabled" and str(tab.unload_button["state"]) == "disabled",
+              (tab.load_button["state"], tab.unload_button["state"]))
+    finally:
+        tab.shutdown()
+        root.destroy()
         server.shutdown()
         server.server_close()
     os.environ.pop("PYAGENTDECK_REMOTE_CONFIG", None)

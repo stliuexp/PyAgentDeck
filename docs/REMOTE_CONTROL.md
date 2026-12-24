@@ -36,6 +36,10 @@ Model state mapping:
 
 Common errors appear directly in the tab: `401/403` means the API key is wrong or lacks admin permission; `404` means the address is wrong or the service does not expose Radiance admin routes; `409` preserves the server's conflict reason (for example a pinned model, a cancelled load, or a device fence); `503` shows the server's unavailability reason. Load and unload actions run on background threads without blocking the window; their buttons lock while an action is pending and unlock after a fresh state arrives.
 
+### llama.cpp backend (read-only status)
+
+If `GET /admin/fleet` returns `404` but `GET /props` with the same API key returns llama.cpp properties, the tab falls back to a read-only **Running (llama.cpp)** view. The detail line shows the model alias, context, slots, detected input modalities (`text`, `image`, `video`, `audio`), available reasoning levels, and build. Radiance-only load/unload and SSH container controls stay disabled because a llama.cpp server does not expose the Radiance fleet API and is supervised outside this tab (for example by systemd). A model-alias mismatch with the configured model is shown as a warning rather than silently accepted.
+
 ## Connection profile
 
 After clicking **Save and connect**, settings are stored for the current Windows user in:

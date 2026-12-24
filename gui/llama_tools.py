@@ -38,7 +38,7 @@ from client_configs import (  # noqa: E402
 import i18n  # noqa: E402
 from i18n import tr  # noqa: E402
 from radiance_admin import (  # noqa: E402
-    STATE_LABELS, RadianceClient, RadianceError, find_model, model_detail,
+    STATE_LABELS, RadianceClient, RadianceError, find_model, llama_props_detail, model_detail,
 )
 from radiance_ssh import SshDockerController, SshError, ssh_available  # noqa: E402
 from remote_profile import (  # noqa: E402
@@ -497,6 +497,7 @@ class RemoteTab(ttk.Frame):
         self.busy = None
         self.cooldown = False
         self.fleet = None
+        self.llama_props = None
         self.http_error = None
         self.ssh_state = None
         self.ssh_error = None
@@ -660,6 +661,7 @@ class RemoteTab(ttk.Frame):
         self.busy = None
         self.cooldown = False
         self.fleet = None
+        self.llama_props = None
         self.http_error = None
         self.ssh_state = None
         self.ssh_error = None
@@ -720,17 +722,27 @@ class RemoteTab(ttk.Frame):
                 try:
                     fleet = client.fleet()
                 except RadianceError as err:
-                    self.events.put((generation, "fleet_error", err))
-                    if err.kind in ("network", "timeout") and profile["ssh"]["enabled"]:
-                        now = time.monotonic()
-                        if now - last_ssh >= self.SSH_POLL_SECONDS:
-                            last_ssh = now
-                            try:
-                                payload = SshDockerController(profile["ssh"]).status()
-                            except SshError as ssh_err:
-                                self.events.put((generation, "ssh_error", str(ssh_err)))
-                            else:
-                                self.events.put((generation, "ssh_status", payload))
+                    props = None
+                    if err.kind == "not_found":
+                        try:
+                            props = client.props()
+                        except RadianceError:
+                            props = None
+                    if props is not None:
+                        last_ssh = 0.0
+                        self.events.put((generation, "llama_props", props))
+                    else:
+                        self.events.put((generation, "fleet_error", err))
+                        if err.kind in ("network", "timeout") and profile["ssh"]["enabled"]:
+                            now = time.monotonic()
+                            if now - last_ssh >= self.SSH_POLL_SECONDS:
+                                last_ssh = now
+                                try:
+                                    payload = SshDockerController(profile["ssh"]).status()
+                                except SshError as ssh_err:
+                                    self.events.put((generation, "ssh_error", str(ssh_err)))
+                                else:
+                                    self.events.put((generation, "ssh_status", payload))
                 else:
                     last_ssh = 0.0
                     self.events.put((generation, "fleet", fleet))
@@ -749,15 +761,24 @@ class RemoteTab(ttk.Frame):
                     continue
                 if kind == "fleet":
                     self.fleet = payload
+                    self.llama_props = None
                     self.http_error = None
                     self.ssh_state = None
                     self.ssh_error = None
                     self.cooldown = False
                 elif kind == "fleet_error":
                     self.fleet = None
+                    self.llama_props = None
                     self.http_error = payload
                     if payload.kind not in ("network", "timeout"):
                         self.ssh_state = None
+                elif kind == "llama_props":
+                    self.fleet = None
+                    self.llama_props = payload
+                    self.http_error = None
+                    self.ssh_state = None
+                    self.ssh_error = None
+                    self.cooldown = False
                 elif kind == "ssh_status":
                     self.ssh_state = payload
                     self.ssh_error = None
@@ -772,6 +793,7 @@ class RemoteTab(ttk.Frame):
                     if ok:
                         # Do not show the pre-action snapshot as if it were current.
                         self.fleet = None
+                        self.llama_props = None
                         self.http_error = None
                         self.ssh_state = None
                         self.ssh_error = None
@@ -916,6 +938,14 @@ class RemoteTab(ttk.Frame):
                 detail = model_detail(row, self.fleet)
             elif self.http_error:
                 detail = str(self.http_error)
+        elif isinstance(self.llama_props, dict) and profile:
+            alias = self.llama_props.get("model_alias")
+            if alias and alias != profile["model"]:
+                status = tr("llama.cpp service online, but model %s was not found") % profile["model"]
+                color = AMBER
+            else:
+                status, color = tr("Running (llama.cpp)"), GREEN
+            detail = llama_props_detail(self.llama_props)
         elif isinstance(self.fleet, dict) and profile:
             if row is None:
                 ids = [str(m.get("id")) for m in self.fleet.get("models", []) if isinstance(m, dict) and m.get("id")]
@@ -969,6 +999,10 @@ class RemoteTab(ttk.Frame):
             self.ssh_detail.set(tr("SSH container control is disabled; native API model control is unaffected."))
             self.ssh_detail_label.configure(foreground="#555")
             return
+        if self.llama_props is not None:
+            self.ssh_detail.set(tr("SSH container controls belong to Radiance's Docker setup; the llama.cpp backend is managed by its own systemd service."))
+            self.ssh_detail_label.configure(foreground="#555")
+            return
         ok, reason = ssh_available(profile["ssh"])
         if not ok:
             self.ssh_detail.set(tr("Incomplete SSH configuration: ") + reason)
@@ -997,7 +1031,7 @@ class RemoteTab(ttk.Frame):
         ssh_ready = False
         if self.profile and self.profile["ssh"]["enabled"]:
             ssh_ready, _reason = ssh_available(self.profile["ssh"])
-        ssh_usable = bool(ssh_ready and not busy)
+        ssh_usable = bool(ssh_ready and not busy and self.llama_props is None)
         ssh_state = (self.ssh_state or {}).get("state")
         online = self.fleet is not None
         running = online or ssh_state in ("running", "restarting")

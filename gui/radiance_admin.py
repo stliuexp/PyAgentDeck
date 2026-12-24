@@ -119,6 +119,41 @@ def model_detail(row, fleet=None):
     return " · ".join(parts)
 
 
+def llama_props_detail(props):
+    """One line for llama.cpp's /props, used when Radiance's fleet API is absent."""
+    if not isinstance(props, dict):
+        return ""
+    parts = []
+    alias = props.get("model_alias") or props.get("model_path")
+    if alias:
+        parts.append(tr("Model %s") % alias)
+    generation = props.get("default_generation_settings")
+    generation = generation if isinstance(generation, dict) else {}
+    context = generation.get("n_ctx") or props.get("n_ctx")
+    if context:
+        parts.append(tr("Context: %s") % context)
+    if props.get("total_slots"):
+        parts.append(tr("Slots: %s") % props["total_slots"])
+    modalities = props.get("modalities")
+    if isinstance(modalities, dict):
+        inputs = ["text"]
+        if modalities.get("vision") or modalities.get("image"):
+            inputs.append("image")
+        if modalities.get("video"):
+            inputs.append("video")
+        if modalities.get("audio"):
+            inputs.append("audio")
+        if inputs:
+            parts.append(tr("Inputs: %s") % ", ".join(inputs))
+    caps = props.get("chat_template_caps")
+    efforts = caps.get("reasoning_effort_levels") if isinstance(caps, dict) else None
+    if isinstance(efforts, list) and efforts:
+        parts.append(tr("Reasoning: %s") % ", ".join(str(level) for level in efforts))
+    if props.get("build_info"):
+        parts.append("llama.cpp %s" % props["build_info"])
+    return " · ".join(parts)
+
+
 def _detail_from_response(raw, fallback):
     text = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else str(raw or "").strip()
     if not text:
@@ -200,6 +235,12 @@ class RadianceClient:
         payload = self._request("GET", "/admin/fleet", self.timeout)
         if not isinstance(payload.get("models"), list):
             raise RadianceError(tr("Response was not Radiance /admin/fleet"), kind="invalid")
+        return payload
+
+    def props(self):
+        payload = self._request("GET", "/props", self.timeout)
+        if not any(key in payload for key in ("model_alias", "model_path", "default_generation_settings")):
+            raise RadianceError(tr("Response was not llama.cpp /props"), kind="invalid")
         return payload
 
     def load_model(self, model):
