@@ -20,9 +20,11 @@ import time
 import tomllib
 import urllib.request
 
-# Never let the test window poll or seed from the operator's real remote profile.
+# Never let the test window poll or seed from the operator's real remote profile or project config.
 os.environ["PYAGENTDECK_REMOTE_CONFIG"] = os.path.join(
     tempfile.gettempdir(), "pyagentdeck-test-remote-no-profile-%d.json" % os.getpid())
+os.environ["PYAGENTDECK_CONFIG"] = os.path.join(
+    tempfile.gettempdir(), "pyagentdeck-test-no-project-config-%d.json" % os.getpid())
 os.environ["PYAGENTDECK_LANGUAGE"] = "zh_CN"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

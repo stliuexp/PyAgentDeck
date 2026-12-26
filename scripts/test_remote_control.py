@@ -16,6 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 os.environ["PYAGENTDECK_LANGUAGE"] = "zh_CN"
+# Keep the real config\pyagentdeck.json (if any) out of these tests.
+os.environ["PYAGENTDECK_CONFIG"] = os.path.join(
+    tempfile.gettempdir(), "pyagentdeck-test-no-project-config-%d.json" % os.getpid())
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gui"))

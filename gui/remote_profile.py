@@ -63,7 +63,7 @@ def normalize_profile(raw):
     return profile
 
 
-def _restrict_permissions(path):
+def restrict_permissions(path):
     """Best-effort tight ACL on Windows, 0600 on POSIX."""
     try:
         if sys.platform != "win32":
@@ -77,6 +77,9 @@ def _restrict_permissions(path):
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+_restrict_permissions = restrict_permissions  # older name kept for callers
 
 
 def load_profile(path=None):
@@ -104,7 +107,7 @@ def save_profile(path, profile):
             json.dump(profile, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
         os.replace(tmp, path)
-        _restrict_permissions(path)
+        restrict_permissions(path)
     except OSError as err:
         try:
             if os.path.exists(tmp):

@@ -17,6 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUI = os.path.join(ROOT, "gui")
 sys.path.insert(0, GUI)
 os.environ.pop("PYAGENTDECK_LANGUAGE", None)
+# Keep the real config\pyagentdeck.json (if any) out of these tests.
+os.environ["PYAGENTDECK_CONFIG"] = os.path.join(
+    tempfile.gettempdir(), "pyagentdeck-test-no-project-config-%d.json" % os.getpid())
 
 import i18n  # noqa: E402
 from i18n_data import EN_TO_ZH  # noqa: E402
@@ -95,7 +98,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     missing_in_catalog = []
     for name in ("llama_tools.py", "client_configs.py", "radiance_admin.py", "radiance_ssh.py",
-                 "remote_profile.py", "jsonc.py", "toml_edit.py"):
+                 "remote_profile.py", "deck_config.py", "jsonc.py", "toml_edit.py"):
         tree = ast.parse((pathlib.Path(GUI) / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr" \

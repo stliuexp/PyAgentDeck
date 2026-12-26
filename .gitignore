@@ -22,3 +22,11 @@
 !/scripts/test_remote_api.py
 !/scripts/test_remote_control.py
 !/scripts/test_i18n.py
+!/scripts/test_deck_config.py
+
+# Local configuration: config\pyagentdeck.json can hold API keys and machine
+# paths, so it is never tracked. Only the example template belongs in the repo.
+!/config/
+/config/*
+!/config/pyagentdeck.example.json
+/config/pyagentdeck.json

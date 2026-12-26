@@ -44,6 +44,9 @@ from radiance_ssh import SshDockerController, SshError, ssh_available  # noqa: E
 from remote_profile import (  # noqa: E402
     ProfileError, blank_profile, default_profile_path, load_profile, normalize_profile, save_profile, seed_profile,
 )
+from deck_config import (  # noqa: E402
+    UNSET, DeckConfigError, default_config_path, load_config as load_deck_config, update_config,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GREY, GREEN, AMBER, RED = "#888", "#080", "#c80", "#c00"
@@ -483,9 +486,18 @@ class RemoteTab(ttk.Frame):
     POLL_SECONDS = 2.0
     SSH_POLL_SECONDS = 5.0
 
-    def __init__(self, master):
+    def __init__(self, master, config=UNSET, config_path=None):
         super().__init__(master, padding=12)
         self.columnconfigure(0, weight=1)
+        self.config_path = config_path or default_config_path()
+        self.config_error = None
+        configured = config
+        if configured is UNSET:  # direct use: read the project config lazily
+            try:
+                loaded = load_deck_config(self.config_path)
+            except DeckConfigError as err:
+                loaded, self.config_error = None, str(err)
+            configured = (loaded or {}).get("remote")
         self.profile_path = default_profile_path()
         self.profile = None
         self.generation = 0
@@ -502,7 +514,7 @@ class RemoteTab(ttk.Frame):
         self.ssh_state = None
         self.ssh_error = None
         self._build()
-        self._load_initial()
+        self._load_initial(configured)
         threading.Thread(target=self._watch_loop, daemon=True).start()
         self.poll_id = self.after(150, self.drain)
         self._render_status()
@@ -603,22 +615,39 @@ class RemoteTab(ttk.Frame):
         self.vars["ssh_key"].set(ssh["key_path"])
         self.vars["ssh_known"].set(ssh["known_hosts_path"])
 
-    def _load_initial(self):
-        try:
-            profile = load_profile(self.profile_path)
-            seeded = False
+    def _load_initial(self, configured=None):
+        """Fill the tab from the project config's remote section, else the per-user profile.
+
+        A complete remote section in config\\pyagentdeck.json is the first choice;
+        without it the saved profile (or the OpenCode/Codex seed) works as before.
+        """
+        seeded = False
+        source = None
+        profile = None
+        if self.config_error:
+            self._say(self.config_error, error=True)
+        if isinstance(configured, dict) and configured.get("base_url") and configured.get("model"):
+            profile, source = configured, "config"
+        else:
+            try:
+                profile = load_profile(self.profile_path)
+                if profile is not None:
+                    source = "saved"
+            except ProfileError as err:
+                self._say(str(err), error=True)
+                profile = None
             if profile is None and not os.environ.get("PYAGENTDECK_REMOTE_CONFIG"):
                 profile = seed_profile()
-                seeded = bool(profile["base_url"])
+                if profile["base_url"]:
+                    source, seeded = "seed", True
             if profile is None:
                 profile = blank_profile()
-        except ProfileError as err:
-            self._say(str(err), error=True)
-            profile = blank_profile()
         if profile["base_url"] and profile["model"]:
             self._adopt(profile)
             if seeded:
                 self._say(tr("Prefilled from the existing OpenCode/Codex config; click Save and connect to persist it."))
+            elif source == "config":
+                self._say(tr("Loaded connection settings from project config %s") % self.config_path)
         else:
             self.profile = None
             self._set_inputs(profile)
@@ -679,12 +708,29 @@ class RemoteTab(ttk.Frame):
             return
         try:
             profile = self._collect_profile()
-            profile = save_profile(self.profile_path, profile)
-        except (ConfigError, ProfileError) as err:
+        except ConfigError as err:
             self._say(tr("Not saved: %s") % err, error=True)
             return
+        problems = []
+        saved = False
+        try:
+            profile = save_profile(self.profile_path, profile)
+            saved = True
+        except ProfileError as err:
+            problems.append(str(err))
+        try:
+            update_config(self.config_path, remote=profile)
+            saved = True
+        except DeckConfigError as err:
+            problems.append(str(err))
+        if not saved:
+            self._say(tr("Not saved: %s") % "; ".join(problems), error=True)
+            return
         self._adopt(profile)
-        self._say(tr("Configuration saved; connecting…"))
+        if problems:
+            self._say(tr("Configuration saved, but some files could not be updated: %s") % "; ".join(problems), error=True)
+        else:
+            self._say(tr("Configuration saved; connecting…"))
         if profile["ssh"]["enabled"]:
             ok, reason = ssh_available(profile["ssh"])
             if not ok:
@@ -1125,8 +1171,18 @@ class CodexTab(ConfigTab):
 class ServerTab(ttk.Frame):
     """Starts llama-server with the settings serve.ps1 takes, and watches whether it answers."""
 
-    def __init__(self, master):
+    def __init__(self, master, config=UNSET, config_path=None):
         super().__init__(master, padding=12)
+        self.config_path = config_path or default_config_path()
+        self.config_error = None
+        configured = config
+        if configured is UNSET:  # direct use: read the project config lazily
+            try:
+                loaded = load_deck_config(self.config_path)
+            except DeckConfigError as err:
+                loaded, self.config_error = None, str(err)
+            configured = (loaded or {}).get("llama_server")
+        configured = dict(configured) if isinstance(configured, dict) else {}
         self.proc = None
         self.jobs = []  # open job object handles: closing them is what ends the servers
         self.started_at = 0.0
@@ -1136,10 +1192,13 @@ class ServerTab(ttk.Frame):
         self.applying = False
         self.events = queue.Queue()
         self.closing = threading.Event()
-        self.builds = available_builds()
+        self.builds = available_builds()  # builds that can actually be started from this project
+        self.build_choices = list(self.builds)
+        if configured.get("build") and configured["build"] not in self.build_choices:
+            self.build_choices.insert(0, configured["build"])  # saved/remote build: selectable, not startable
         self.s = {
             "build": tk.StringVar(value=next((b for b in ("b13363", "b12986") if b in self.builds),
-                                             self.builds[0] if self.builds else "")),
+                                             self.builds[0] if self.builds else (configured.get("build") or ""))),
             "ctx": tk.StringVar(), "kv": tk.StringVar(), "mtp": tk.BooleanVar(value=False),
             "cpu_moe": tk.StringVar(), "batch": tk.StringVar(), "ubatch": tk.StringVar(),
             "verbose": tk.BooleanVar(value=False), "port": tk.StringVar(value="9931"),
@@ -1154,7 +1213,10 @@ class ServerTab(ttk.Frame):
         self.s["port"].trace_add("write", self._port_changed)
         self.s["command"].trace_add("write", lambda *_: self._show_command())
         self.s["preset"].set(next(iter(PRESETS)))
-        self.apply_preset()
+        if configured:
+            self._apply_config(configured)
+        else:
+            self.apply_preset()
         self.refresh()
         threading.Thread(target=watched, args=(self.closing, self._watch_once, 2.0), daemon=True).start()
         self.poll_id = self.after(150, self.drain)
@@ -1174,7 +1236,7 @@ class ServerTab(ttk.Frame):
                          state="readonly" if readonly else "normal").grid(row=row, column=column, sticky="ew", padx=(0, 14))
 
         label(0, 1, tr("Build"))
-        combo(0, 1, s["build"], self.builds, 10, readonly=True)
+        combo(0, 1, s["build"], self.build_choices, 10, readonly=True)
         label(0, 3, tr("Context (tokens)"))
         combo(0, 3, s["ctx"], ["131072", "262144", "524288", "1048576"], 12)
         label(0, 5, tr("Port"))
@@ -1212,6 +1274,7 @@ class ServerTab(ttk.Frame):
                                     relief="solid", borderwidth=1)
         self.command_view.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         ttk.Button(cmd, text=tr("Copy"), command=self.copy_command).grid(row=0, column=1)
+        ttk.Button(cmd, text=tr("Save to config"), command=self.save_to_config).grid(row=0, column=2, padx=(8, 0))
 
         run = ttk.LabelFrame(self, text=tr("Service status (checks /health every 2 seconds)"), padding=10)
         run.grid(row=2, column=0, sticky="ew", pady=(10, 0))
@@ -1281,6 +1344,30 @@ class ServerTab(ttk.Frame):
         return dict(build=s["build"].get(), kv=s["kv"].get(), mtp=bool(s["mtp"].get()),
                     verbose=bool(s["verbose"].get()), **numbers)
 
+    def _apply_config(self, values):
+        """Fill the launch fields from a validated config llama_server section."""
+        self.applying = True
+        try:
+            for key in ("build", "ctx", "kv", "cpu_moe", "batch", "ubatch", "port"):
+                if values.get(key) not in (None, ""):
+                    self.s[key].set(str(values[key]))
+            for key in ("mtp", "verbose"):
+                if key in values:
+                    self.s[key].set(bool(values[key]))
+        finally:
+            self.applying = False
+        self._sync()
+
+    def save_to_config(self):
+        """Write the current launch fields to the llama_server section, keeping the remote one."""
+        try:
+            settings = self.settings()
+            update_config(self.config_path, llama_server=settings)
+        except (ConfigError, DeckConfigError) as err:
+            messagebox.showerror(tr("Not saved"), str(err), parent=self)
+            return
+        self.flash(tr("Saved launch settings to %s") % self.config_path)
+
     def apply_preset(self):
         """The preset chosen in the box fills the fields; "自定义" leaves them as they are."""
         chosen = self.s["preset"].get()
@@ -1348,6 +1435,11 @@ class ServerTab(ttk.Frame):
         except ConfigError as err:
             messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
+        if settings["build"] not in self.builds:
+            messagebox.showerror(tr("Not started"), tr(
+                "llama-server.exe not found: llama-cuda\\%s\\llama-server.exe. Install that build next to this project or choose another build.") % (
+                settings["build"]), parent=self)
+            return
         owner = port_owner(settings["port"])
         if owner is not None:
             if owner[1].lower() != "llama-server":
@@ -1373,6 +1465,10 @@ class ServerTab(ttk.Frame):
         except OSError as err:
             messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
+        try:
+            update_config(self.config_path, llama_server=settings)  # remember what was started
+        except DeckConfigError as err:
+            self.log_line(tr("$ Could not save launch settings to project config: %s") % err, own=True)
         self.jobs.append(_kill_with_parent(self.proc))
         self.started_at = time.time()
         self.exit_code = None
@@ -1546,6 +1642,14 @@ class Tool(tk.Tk):
         self.title(tr("PyAgentDeck — Qwen4 Inference Tools"))
         self.geometry("1000x840")
         self.minsize(880, 700)
+        self.config_path = default_config_path()
+        self.config_error = None
+        try:
+            self.config = load_deck_config(self.config_path)
+        except DeckConfigError as err:
+            self.config = None
+            self.config_error = str(err)
+        saved = self.config or {}
         top = ttk.Frame(self)
         top.pack(fill="x", padx=10, pady=(8, 0))
         self.language_label = ttk.Label(top, text=tr("Language"))
@@ -1557,8 +1661,8 @@ class Tool(tk.Tk):
         self._set_language_choices()
         self.book = ttk.Notebook(self)
         self.book.pack(fill="both", expand=True)
-        self.server = ServerTab(self.book)
-        self.remote = RemoteTab(self.book)
+        self.server = ServerTab(self.book, config=saved.get("llama_server"), config_path=self.config_path)
+        self.remote = RemoteTab(self.book, config=saved.get("remote"), config_path=self.config_path)
         self.opencode = OpenCodeTab(self.book)
         self.codex = CodexTab(self.book)
         for tab, text in ((self.server, tr("llama.cpp server")), (self.remote, tr("Remote service")),
@@ -1566,7 +1670,26 @@ class Tool(tk.Tk):
             self.book.add(tab, text=text)
         if not self.server.builds:
             self.book.select(self.remote)  # a remote-only setup should open on remote control
+        self.config_text = tk.StringVar(value="")
+        self.config_label = ttk.Label(self, textvariable=self.config_text, justify="left", wraplength=960)
+        self._update_config_banner()
         self.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _update_config_banner(self):
+        """Say which project config was read, or why it could not be; hidden when there is none."""
+        if self.config_error:
+            self.config_text.set(tr("Project config error: %s") % self.config_error)
+            self.config_label.configure(foreground=RED)
+            if not self.config_label.winfo_manager():
+                self.config_label.pack(fill="x", padx=10, pady=(4, 0), before=self.book)
+        elif self.config is not None:
+            self.config_text.set(tr("Loaded project config: %s") % self.config_path)
+            self.config_label.configure(foreground=GREEN)
+            if not self.config_label.winfo_manager():
+                self.config_label.pack(fill="x", padx=10, pady=(4, 0), before=self.book)
+        else:
+            self.config_text.set("")
+            self.config_label.pack_forget()
 
     def _set_language_choices(self):
         choices = i18n.language_choices()
@@ -1594,6 +1717,7 @@ class Tool(tk.Tk):
         for tab_id, text in zip(self.book.tabs(), (tr("llama.cpp server"), tr("Remote service"), "OpenCode", "Codex")):
             self.book.tab(tab_id, text=text)
         i18n.retranslate_widgets(self)
+        self._update_config_banner()
         self._set_language_choices()
 
     def close(self):

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "llama_server": {
+    "build": "b13368",
+    "ctx": 131072,
+    "kv": "q8_0",
+    "mtp": true,
+    "cpu_moe": 0,
+    "batch": 4096,
+    "ubatch": 2048,
+    "verbose": false,
+    "port": 9931
+  },
+  "remote": {
+    "base_url": "http://127.0.0.1:9931/v1",
+    "api_key": "",
+    "model": "qwen4-35b-a3b",
+    "ssh": {
+      "enabled": false,
+      "host": "",
+      "port": 22,
+      "user": "",
+      "key_path": "",
+      "known_hosts_path": ""
+    }
+  }
+}

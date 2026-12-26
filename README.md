@@ -25,6 +25,37 @@ It needs Python 3.11 or newer (for `tomllib`) with Tkinter. It was tested on Win
 
 On startup the interface follows the operating-system UI language: Chinese locales use Simplified Chinese, and all other languages fall back to English. Use the language selector in the top bar to switch manually between **System default**, **English**, and **简体中文**; the change applies immediately without restarting. The preference is stored as `language` (`system`, `en`, or `zh_CN`) in `%APPDATA%\PyAgentDeck\settings.json`. Selecting **System default** returns to following the OS.
 
+## Project config (`config\pyagentdeck.json`)
+
+When the window starts it reads `config\pyagentdeck.json` from the project folder, if the file exists, and fills both connection tabs before the first status check, so a fresh download that is given this file can start without retyping anything. A banner under the language selector shows which config file was loaded (or why it could not be read; the window still opens with defaults).
+
+| Section | Filled into | Notes |
+| --- | --- | --- |
+| `llama_server` | **llama.cpp server** tab | `build`, `ctx`, `kv`, `mtp`, `cpu_moe`, `batch`, `ubatch`, `verbose`, `port`. A successful **Start** writes the launch settings back to this section; **Save to config** saves them without starting. A saved build that is not in `llama-cuda\` stays selectable (so the preview and port still work), but **Start** refuses it with a message. |
+| `remote` | **Remote service** tab | Same shape as the per-user remote profile: `base_url`, `api_key`, `model`, `ssh` (`enabled`, `host`, `port`, `user`, `key_path`, `known_hosts_path`). A complete section takes precedence over `%APPDATA%\PyAgentDeck\remote.json` and connects immediately; **Save and connect** updates both the project config and the per-user profile. |
+
+The file may hold an API key and machine-specific paths, so it is **ignored by git**; only `config\pyagentdeck.example.json` (the template, with an empty key) is tracked. Keep your real `config\pyagentdeck.json` out of commits. Copy the example and edit it, or create only the section you need:
+
+```json
+{
+  "remote": {
+    "base_url": "http://192.168.30.228:8000/v1",
+    "api_key": "your-key-or-empty",
+    "model": "qwen4-35b-a3b"
+  }
+}
+```
+
+Missing keys in `llama_server` take this project's defaults (the 128K preset, port 9931). Without a `remote` section the per-user profile, the OpenCode/Codex seed and the blank form work as before. `PYAGENTDECK_CONFIG` overrides the file path for tests.
+
+To fill the file from a llama.cpp service that is already running (local or LAN):
+
+```
+python gui\deck_config.py --detect http://127.0.0.1:8080 --write
+```
+
+It reads `/props` and `/v1/models` for the model alias, context window and build, and on Windows also the launch command of the `llama-server` process that owns the port (port, context, KV cache type, MTP, batch/ubatch, CPU expert layers, verbose). It writes `llama_server` and a `remote` section pointing at `http://127.0.0.1:8080/v1`. Without `--write` it only prints what it found. `python gui\deck_config.py` prints the current file with the API key masked. When the launch command does not state a batch size, detection records this project's `serve.ps1` values (4096 / 2048).
+
 ## What it expects next to it
 
 Only the **llama.cpp server** tab needs the files below. The **Remote service**, OpenCode and Codex tabs work without a local build and can point at a remote server.
@@ -78,9 +109,10 @@ python -I -B -X utf8 scripts\test_llama_tools.py
 python -I -B -X utf8 scripts\test_remote_api.py
 python -I -B -X utf8 scripts\test_remote_control.py
 python -I -B -X utf8 scripts\test_i18n.py
+python -I -B -X utf8 scripts\test_deck_config.py
 ```
 
-The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run. The remote API test uses a throwaway local HTTP server and dummy key to cover Bearer authentication, `max_model_len` context reading, API-key masking, remote provider readback, token removal, and the Codex profile settings. The remote control test uses a fake Radiance admin API and mocked SSH subprocess calls to cover model states, load/unload responses, SSH restrictions and the control-button rules. The i18n test covers OS-language detection, saved preference, complete catalogs, placeholder parity, and live switching between English and Chinese. Local `llama-cuda` checks are skipped when no build is present.
+The tests write to a temporary folder only. When a server is running on port 9931, a few extra live checks run. The remote API test uses a throwaway local HTTP server and dummy key to cover Bearer authentication, `max_model_len` context reading, API-key masking, remote provider readback, token removal, and the Codex profile settings. The remote control test uses a fake Radiance admin API and mocked SSH subprocess calls to cover model states, load/unload responses, SSH restrictions and the control-button rules. The i18n test covers OS-language detection, saved preference, complete catalogs, placeholder parity, and live switching between English and Chinese. The deck config test covers validation, section-preserving updates, launch-command parsing, detection against a fake llama.cpp service, the CLI, and the window starting from a project config (including precedence over the per-user profile and a broken file). Local `llama-cuda` checks are skipped when no build is present.
 
 ## Layout
 
@@ -93,12 +125,15 @@ gui\
   radiance_admin.py    Radiance /admin/fleet and model load/unload client
   radiance_ssh.py      restricted SSH container actions
   remote_profile.py    %APPDATA%\PyAgentDeck\remote.json settings
+  deck_config.py       config\pyagentdeck.json reader/writer and llama.cpp service detection
   i18n.py              runtime language selection and widget retranslation
   i18n_data.py         English -> Simplified Chinese catalog
 scripts\test_llama_tools.py
 scripts\test_remote_api.py
 scripts\test_remote_control.py
 scripts\test_i18n.py
+scripts\test_deck_config.py
+config\pyagentdeck.example.json   tracked template; pyagentdeck.json next to it is local-only
 remote\radiance-control.sh   fixed remote SSH action script (not a daemon)
 docs\REMOTE_CONTROL.md       setup, API, states and troubleshooting
 serve.ps1, serve.cmd   start llama-server
