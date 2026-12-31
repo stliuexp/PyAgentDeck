@@ -647,13 +647,15 @@ class RemoteTab(ttk.Frame):
         self.ssh_detail = tk.StringVar(value=tr("SSH container control disabled"))
         self.action_text = tk.StringVar()
         self.model_info_text = tk.StringVar(value=tr(
-            "Paste the API base or a full /v1/models link, then click Fetch model info."))
+            "Paste an API/admin URL or a full /v1/models link, then click Fetch model info."))
 
         conn = ttk.LabelFrame(self, text=tr("Radiance admin connection"), padding=10)
         conn.grid(row=0, column=0, sticky="ew")
         conn.columnconfigure(1, weight=1)
-        ttk.Label(conn, text=tr("API address")).grid(row=0, column=0, sticky="w", pady=3)
-        ttk.Entry(conn, textvariable=self.vars["base_url"]).grid(row=0, column=1, columnspan=3, sticky="ew", padx=8)
+        ttk.Label(conn, text=tr("API / admin URL")).grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Entry(conn, textvariable=self.vars["base_url"]).grid(row=0, column=1, sticky="ew", padx=8)
+        self.fetch_button = ttk.Button(conn, text=tr("Fetch model info"), command=self.fetch_models)
+        self.fetch_button.grid(row=0, column=2, columnspan=2, sticky="w", padx=(0, 0))
         ttk.Label(conn, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(conn, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, columnspan=3, sticky="ew", padx=8)
         ttk.Label(conn, text=tr("Model ID")).grid(row=2, column=0, sticky="w", pady=3)
@@ -663,8 +665,6 @@ class RemoteTab(ttk.Frame):
         bar.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
         ttk.Button(bar, text=tr("Save and connect"), command=self.save_and_connect).pack(side="left")
         ttk.Button(bar, text=tr("Refresh now"), command=self.refresh_now).pack(side="left", padx=(8, 0))
-        self.fetch_button = ttk.Button(bar, text=tr("Fetch model info"), command=self.fetch_models)
-        self.fetch_button.pack(side="left", padx=(8, 0))
         ttk.Label(conn, textvariable=self.model_info_text, foreground="#555", justify="left",
                   wraplength=900).grid(row=4, column=1, columnspan=3, sticky="w", padx=8, pady=(5, 0))
 
@@ -862,20 +862,35 @@ class RemoteTab(ttk.Frame):
             self._say(tr("Fill in the API address and model ID, then Save and connect"), error=True)
 
     def fetch_models(self):
-        """Read the model list and context windows from a pasted API link.
+        """Read the model list and context windows from a pasted API/admin URL.
 
         Unlike the OpenCode/Codex config tabs, whose Fetch button only fills
         their form, this also fills the remote service tab's Model ID chooser.
         A full .../v1/models, .../v1/chat/completions or .../v1/responses link
-        is accepted as well as the usual .../v1 base address.
+        is accepted as well as the usual .../v1 base, an admin URL such as
+        .../admin/fleet or a management link with a reverse-proxy prefix.
         """
         try:
             base = normalize_base(self.vars["base_url"].get())
             self.vars["base_url"].set(base)
-            ids, windows = query_service(base, timeout=5.0, api_key=self.vars["api_key"].get().strip())
-        except (ConfigError, OSError, ValueError) as err:
+        except ConfigError as err:
             self._say(tr("Cannot read model info: %s") % why(err), error=True)
             return
+        api_key = self.vars["api_key"].get().strip()
+        query_error = None
+        try:
+            ids, windows = query_service(base, timeout=5.0, api_key=api_key)
+        except (ConfigError, OSError, ValueError) as err:
+            ids, windows, query_error = [], {}, err
+        if not ids:
+            # A Radiance admin link can also list the models through
+            # /admin/fleet even when its OpenAI /models route is absent.
+            fleet_ids, fleet_windows = self._admin_fleet_models(base, api_key)
+            if fleet_ids:
+                ids, windows = fleet_ids, fleet_windows
+            elif query_error is not None:
+                self._say(tr("Cannot read model info: %s") % why(query_error), error=True)
+                return
         if not ids:
             self._say(tr("Cannot read model info: the service returned no models"), error=True)
             return
@@ -886,10 +901,32 @@ class RemoteTab(ttk.Frame):
         self._render_model_info()
         self._say(tr("Fetched model info from %s; choose a model, then Save and connect") % base)
 
+    @staticmethod
+    def _admin_fleet_models(base, api_key):
+        """(ids, windows) from Radiance's /admin/fleet, or ([], {}) if unavailable."""
+        try:
+            fleet = RadianceClient(base, api_key, timeout=5.0).fleet()
+        except RadianceError:
+            return [], {}
+        ids, windows = [], {}
+        for row in fleet.get("models") or []:
+            if not isinstance(row, dict):
+                continue
+            model_id = str(row.get("id") or "").strip()
+            if not model_id or model_id in ids:
+                continue
+            ids.append(model_id)
+            for key in ("n_ctx", "context_length", "max_context_length", "max_model_len"):
+                window = row.get(key)
+                if isinstance(window, (int, float)) and window > 0:
+                    windows[model_id] = int(window)
+                    break
+        return ids, windows
+
     def _render_model_info(self):
         if not self._fetched_models:
             self.model_info_text.set(tr(
-                "Paste the API base or a full /v1/models link, then click Fetch model info."))
+                "Paste an API/admin URL or a full /v1/models link, then click Fetch model info."))
             return
         ids, windows = self._fetched_models
         details = []

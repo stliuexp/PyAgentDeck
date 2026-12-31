@@ -52,10 +52,17 @@ def normalize_base(url):
     # /v1/models, /v1/chat/completions and /v1/responses endpoints all live
     # below the API base.  Store that base, so callers can append /models
     # themselves without producing .../v1/models/v1 or a doubled suffix.
-    for endpoint in ("/chat/completions", "/responses", "/models"):
+    for endpoint in ("/chat/completions", "/responses", "/models", "/admin/fleet", "/props", "/health"):
         if path.endswith(endpoint):
             path = path[:-len(endpoint)]
             break
+    # Radiance's admin routes live beside /v1, not below it.  A management
+    # link such as http://host:8000/admin/fleet or /prefix/admin/models/...
+    # therefore maps to the API base http://host:8000/v1 or /prefix/v1.
+    if path.endswith("/admin"):
+        path = path[:-len("/admin")]
+    elif "/admin/" in path:
+        path = path.split("/admin/", 1)[0]
     if not path.endswith("/v1"):
         path += "/v1"
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))

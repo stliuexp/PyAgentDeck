@@ -40,6 +40,10 @@ class Handler(BaseHTTPRequestHandler):
             ]})
         elif self.path == "/empty/v1/models":
             self.reply(200, {"object": "list", "data": []})
+        elif self.path == "/only-admin/admin/fleet":
+            self.reply(200, {"version": "2.10.0", "models": [
+                {"id": "admin-only-model", "state": "resident", "context_length": 65536},
+            ]})
         else:
             self.reply(404, {"error": "not found", "path": self.path})
 
@@ -66,7 +70,13 @@ for endpoint in ("models", "chat/completions", "responses"):
     check("address: full %s link becomes the /v1 base" % endpoint,
           normalize_base(link) == base, (link, normalize_base(link)))
 check("address: ordinary base and longer path still work",
-      normalize_base("http://host:8080/api/v1/") == "http://host:8080/api/v1")
+          normalize_base("http://host:8080/api/v1/") == "http://host:8080/api/v1")
+for endpoint in ("/admin", "/admin/fleet", "/props", "/health"):
+    link = base + endpoint
+    check("address: admin link %s also becomes the API base" % endpoint,
+          normalize_base(link) == base, (link, normalize_base(link)))
+check("address: an admin action URL with a reverse-proxy prefix is accepted",
+      normalize_base("http://host:8080/prefix/admin/models/m/load?wait=0") == "http://host:8080/prefix/v1")
 
 with tempfile.TemporaryDirectory() as folder:
     os.environ["PYAGENTDECK_CONFIG"] = os.path.join(folder, "pyagentdeck.json")
@@ -79,6 +89,9 @@ with tempfile.TemporaryDirectory() as folder:
         tab = app.RemoteTab(root)
         check("remote tab: Fetch model info button is present",
               tab.fetch_button.cget("text") == "读取模型信息", tab.fetch_button.cget("text"))
+        grid = tab.fetch_button.grid_info()
+        check("remote tab: Fetch model info is beside the API/admin URL entry",
+              int(grid.get("row", -1)) == 0 and int(grid.get("column", -1)) == 2, grid)
         tab.vars["base_url"].set(base + "/models")
         tab.vars["api_key"].set(KEY)
         tab.vars["model"].set("")
@@ -96,6 +109,11 @@ with tempfile.TemporaryDirectory() as folder:
         tab.fetch_models()
         check("remote tab: chosen existing model is kept on refresh",
               tab.vars["model"].get() == IDS[1], tab.vars["model"].get())
+        tab.vars["base_url"].set(base + "/admin/fleet")
+        tab.fetch_models()
+        check("remote tab: a management link reads the normal /models list",
+              tab.vars["base_url"].get() == base and tuple(tab.model_box.cget("values")) == tuple(IDS)
+              and tab.vars["model"].get() == IDS[1], (tab.vars["base_url"].get(), tab.vars["model"].get()))
 
         tab.vars["api_key"].set("wrong-key")
         tab.vars["model"].set("keep-me")
@@ -110,6 +128,18 @@ with tempfile.TemporaryDirectory() as folder:
         detail = tab.action_text.get()
         check("remote tab: an empty models list is reported",
               "没有返回任何模型" in detail and tab.vars["model"].get() == "keep-me", detail)
+
+        tab.vars["model"].set("")
+        tab.vars["base_url"].set("http://127.0.0.1:%d/only-admin/admin/fleet" % port)
+        tab.fetch_models()
+        info = tab.model_info_text.get()
+        detail = tab.action_text.get()
+        check("remote tab: admin/fleet fallback lists models when /v1/models is absent",
+              tab.vars["base_url"].get() == "http://127.0.0.1:%d/only-admin/v1" % port
+              and tuple(tab.model_box.cget("values")) == ("admin-only-model",)
+              and tab.vars["model"].get() == "admin-only-model", (tab.vars["base_url"].get(), tab.model_box.cget("values"), tab.vars["model"].get()))
+        check("remote tab: the admin fallback shows the returned model and context",
+              "admin-only-model" in info and "65,536" in info and detail.startswith("已从 "), (info, detail))
 
         tab.vars["base_url"].set("ftp://127.0.0.1/models")
         tab.fetch_models()
