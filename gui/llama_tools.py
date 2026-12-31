@@ -618,6 +618,7 @@ class RemoteTab(ttk.Frame):
         self.cooldown = False
         self.fleet = None
         self.llama_props = None
+        self._fetched_models = None
         self.http_error = None
         self.ssh_state = None
         self.ssh_error = None
@@ -645,6 +646,8 @@ class RemoteTab(ttk.Frame):
         self.detail_text = tk.StringVar()
         self.ssh_detail = tk.StringVar(value=tr("SSH container control disabled"))
         self.action_text = tk.StringVar()
+        self.model_info_text = tk.StringVar(value=tr(
+            "Paste the API base or a full /v1/models link, then click Fetch model info."))
 
         conn = ttk.LabelFrame(self, text=tr("Radiance admin connection"), padding=10)
         conn.grid(row=0, column=0, sticky="ew")
@@ -654,11 +657,16 @@ class RemoteTab(ttk.Frame):
         ttk.Label(conn, text="API Key").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(conn, textvariable=self.vars["api_key"], show="•").grid(row=1, column=1, columnspan=3, sticky="ew", padx=8)
         ttk.Label(conn, text=tr("Model ID")).grid(row=2, column=0, sticky="w", pady=3)
-        ttk.Entry(conn, textvariable=self.vars["model"]).grid(row=2, column=1, columnspan=3, sticky="ew", padx=8)
+        self.model_box = ttk.Combobox(conn, textvariable=self.vars["model"], values=[])
+        self.model_box.grid(row=2, column=1, columnspan=3, sticky="ew", padx=8)
         bar = ttk.Frame(conn)
         bar.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
         ttk.Button(bar, text=tr("Save and connect"), command=self.save_and_connect).pack(side="left")
         ttk.Button(bar, text=tr("Refresh now"), command=self.refresh_now).pack(side="left", padx=(8, 0))
+        self.fetch_button = ttk.Button(bar, text=tr("Fetch model info"), command=self.fetch_models)
+        self.fetch_button.pack(side="left", padx=(8, 0))
+        ttk.Label(conn, textvariable=self.model_info_text, foreground="#555", justify="left",
+                  wraplength=900).grid(row=4, column=1, columnspan=3, sticky="w", padx=8, pady=(5, 0))
 
         status = ttk.LabelFrame(self, text=tr("Model status (Radiance native admin API)"), padding=10)
         status.grid(row=1, column=0, sticky="ew", pady=(10, 0))
@@ -852,6 +860,44 @@ class RemoteTab(ttk.Frame):
             self._wake.set()
         else:
             self._say(tr("Fill in the API address and model ID, then Save and connect"), error=True)
+
+    def fetch_models(self):
+        """Read the model list and context windows from a pasted API link.
+
+        Unlike the OpenCode/Codex config tabs, whose Fetch button only fills
+        their form, this also fills the remote service tab's Model ID chooser.
+        A full .../v1/models, .../v1/chat/completions or .../v1/responses link
+        is accepted as well as the usual .../v1 base address.
+        """
+        try:
+            base = normalize_base(self.vars["base_url"].get())
+            self.vars["base_url"].set(base)
+            ids, windows = query_service(base, timeout=5.0, api_key=self.vars["api_key"].get().strip())
+        except (ConfigError, OSError, ValueError) as err:
+            self._say(tr("Cannot read model info: %s") % why(err), error=True)
+            return
+        if not ids:
+            self._say(tr("Cannot read model info: the service returned no models"), error=True)
+            return
+        self.model_box.configure(values=ids)
+        if self.vars["model"].get().strip() not in ids:
+            self.vars["model"].set(ids[0])
+        self._fetched_models = (ids, windows)
+        self._render_model_info()
+        self._say(tr("Fetched model info from %s; choose a model, then Save and connect") % base)
+
+    def _render_model_info(self):
+        if not self._fetched_models:
+            self.model_info_text.set(tr(
+                "Paste the API base or a full /v1/models link, then click Fetch model info."))
+            return
+        ids, windows = self._fetched_models
+        details = []
+        for model_id in ids:
+            window = windows.get(model_id)
+            window_text = format(window, ",") if window else tr("Unknown")
+            details.append("%s (%s)" % (model_id, tr("Context window %s") % window_text))
+        self.model_info_text.set(tr("Fetched %d models: %s") % (len(ids), " · ".join(details)))
 
     def browse_key(self):
         chosen = filedialog.askopenfilename(parent=self, title=tr("Choose dedicated SSH private key"),
@@ -1197,6 +1243,7 @@ class RemoteTab(ttk.Frame):
         self._render_status()
         self._render_ssh_detail()
         self._refresh_controls()
+        self._render_model_info()
         self.action_text.set("")
 
     def shutdown(self):

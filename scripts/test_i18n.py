@@ -195,7 +195,8 @@ with tempfile.TemporaryDirectory() as folder:
                     continue
                 if isinstance(value, str) and has_cjk(value):
                     visible.append(value)
-            for key in ("status", "conn", "hint", "state_text", "detail_text", "ssh_detail", "action_text"):
+            for key in ("status", "conn", "hint", "state_text", "detail_text", "ssh_detail", "action_text",
+                        "model_info_text"):
                 if hasattr(tab, key):
                     value = getattr(tab, key).get()
                     if isinstance(value, str) and has_cjk(value):

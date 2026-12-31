@@ -48,6 +48,14 @@ def normalize_base(url):
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ConfigError(tr("API address must start with http://, for example http://127.0.0.1:9931/v1"))
     path = parts.path.rstrip("/")
+    # Accept a link copied straight from a browser or an OpenAI SDK: the
+    # /v1/models, /v1/chat/completions and /v1/responses endpoints all live
+    # below the API base.  Store that base, so callers can append /models
+    # themselves without producing .../v1/models/v1 or a doubled suffix.
+    for endpoint in ("/chat/completions", "/responses", "/models"):
+        if path.endswith(endpoint):
+            path = path[:-len(endpoint)]
+            break
     if not path.endswith("/v1"):
         path += "/v1"
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))

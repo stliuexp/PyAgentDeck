@@ -28,6 +28,7 @@
 !/scripts/local_smoke_test.py
 !/scripts/strata_service.py
 !/scripts/test_strata_profile.py
+!/scripts/test_remote_model_info.py
 
 # Local configuration: config\pyagentdeck.json can hold API keys and machine
 # paths, so it is never tracked. The example template and the non-secret model

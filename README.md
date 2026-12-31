@@ -74,6 +74,8 @@ The default server address (`http://127.0.0.1:9931/v1`) and the default model na
 
 The OpenCode and Codex tabs work with a LAN or remote OpenAI-compatible server such as Radiance or llama.cpp. Enter its address (normally ending in `/v1`) and API Key, then use **Test connection** or **Fetch from service** to query `/models` and read the model ID and context window. The base address is normalized to end in `/v1`.
 
+The **Remote service** tab has the same read-from-link ability directly beside its connection fields: **Fetch model info** reads `/models` from the pasted address, fills the **Model ID** chooser with every returned model, and shows each context window. A full link copied from `/v1/models`, `/v1/chat/completions` or `/v1/responses` is accepted and normalized back to its `/v1` base; an API Key is sent as `Authorization: Bearer` when filled. Fetching only reads and fills the form — nothing is saved until **Save and connect**.
+
 The context reader accepts llama.cpp's `data[].meta.n_ctx`, Radiance's `data[].max_model_len`, and a top-level `context_length`. For a protected API, the connection checks send `Authorization: Bearer <API Key>`.
 
 ### What gets written
@@ -94,7 +96,7 @@ With no local `llama-cuda` build present, the window opens on the **Remote servi
 
 ### Remote model and container control
 
-The **Remote service** tab uses Radiance's native admin API for soft start/stop: `POST /admin/models/:id/load?wait=0` loads a model and `POST /admin/models/:id/unload` releases its VRAM. `GET /admin/fleet` supplies the model state, load progress, memory and queue counts polled by the window. No SSH or remote daemon is needed for this path.
+The **Remote service** tab uses Radiance's native admin API for soft start/stop: `POST /admin/models/:id/load?wait=0` loads a model and `POST /admin/models/:id/unload` releases its VRAM. `GET /admin/fleet` supplies the model state, load progress, memory and queue counts polled by the window. No SSH or remote daemon is needed for this path. The **Fetch model info** button reads the public `/models` of any OpenAI-compatible service (not only Radiance) before saving the connection.
 
 When `/admin/fleet` returns 404 but llama.cpp's `GET /props` is available, the same tab shows a read-only **Running (llama.cpp)** status with the model alias, context, slots, input modalities, reasoning levels, and build. Radiance-only load/unload and SSH container buttons stay disabled for that backend. For example, a Muse-Glimmer 1.5 30B llama.cpp Vulkan server reports `muse-glimmer-1.5-30b`, context `131072`, text/image/video inputs, and `low/medium/high/xhigh` reasoning.
 
