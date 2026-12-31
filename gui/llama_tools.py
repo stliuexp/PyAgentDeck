@@ -78,7 +78,7 @@ MODELS = {
     },
     MODEL_MUSE: {
         "label": "Muse-Glimmer 1.5 30B abliterated",
-        "presets": ["128K BF16（本机）", "128K Q8_0（本机）"],
+        "presets": ["128K BF16（本机）", "128K Q8_0（本机）", "1M 双卡 BF16（本机）", "1M 双卡 Q8_0（本机）"],
         "default_preset": "128K BF16（本机）",
     },
 }
@@ -116,6 +116,13 @@ PRESETS = {
     "128K Q8_0（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-q8_0", build="b13844",
                                          ctx=131072, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
                                          gpu="单卡 Vulkan0；32K 与 128K 已实测文字+视觉"),
+    # Native 1M Muse presets: both run on two R9700 cards with layer split.
+    "1M 双卡 BF16（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-bf16", build="b13844",
+                                       ctx=1048576, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
+                                       gpu="双卡 layer；1M 已实测文字+视觉"),
+    "1M 双卡 Q8_0（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-q8_0", build="b13844",
+                                       ctx=1048576, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
+                                       gpu="双卡 layer；1M 已实测文字+视觉"),
 }
 CUSTOM = "自定义"
 KV_TYPES = ("f16", "q8_0", "q4_0")

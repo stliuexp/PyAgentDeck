@@ -109,30 +109,38 @@ try:
     muse_choices = list(tab.preset_box.cget("values"))
     assert i18n.tr("128K BF16（本机）") in muse_choices, muse_choices
     assert i18n.tr("128K Q8_0（本机）") in muse_choices, muse_choices
+    assert i18n.tr("1M 双卡 BF16（本机）") in muse_choices, muse_choices
+    assert i18n.tr("1M 双卡 Q8_0（本机）") in muse_choices, muse_choices
     assert i18n.tr("128K 单卡（本机）") not in muse_choices, muse_choices
     assert tab.s["preset"].get() == i18n.tr("128K BF16（本机）"), tab.s["preset"].get()
 
-    for preset_name, expected_profile in (
-            ("128K BF16（本机）", "muse-glimmer-bf16"),
-            ("128K Q8_0（本机）", "muse-glimmer-q8_0")):
+    for preset_name, expected_profile, expected_ctx in (
+            ("128K BF16（本机）", "muse-glimmer-bf16", 131072),
+            ("128K Q8_0（本机）", "muse-glimmer-q8_0", 131072),
+            ("1M 双卡 BF16（本机）", "muse-glimmer-bf16", 1048576),
+            ("1M 双卡 Q8_0（本机）", "muse-glimmer-q8_0", 1048576)):
         tab.s["preset"].set(i18n.tr(preset_name))
         tab.apply_preset()
         root.update()
         settings = tab.settings()
         assert settings["profile"] == expected_profile, settings
         assert settings["build"] == "b13844", settings
-        assert settings["ctx"] == 131072 and settings["kv"] == "q8_0", settings
+        assert settings["ctx"] == expected_ctx and settings["kv"] == "q8_0", settings
         assert settings["mtp"] is False and settings["cpu_moe"] == 0, settings
         assert settings["batch"] == 4096 and settings["ubatch"] == 2048, settings
         command = tab.s["command"].get()
-        for required in ("-Build b13844", "-Ctx 131072", "-KvType q8_0", "-ModelProfile " + expected_profile):
+        for required in ("-Build b13844", "-Ctx %d" % expected_ctx, "-KvType q8_0", "-ModelProfile " + expected_profile):
             assert required in command, (required, command)
         exe, args = app.resolve_command(app.serve_arguments(settings))
         assert exe.lower().endswith("llama-cuda\\b13844\\llama-server.exe"), exe
         assert args[args.index("--host") + 1] == "0.0.0.0", args
         assert args[args.index("--mmproj") + 1].lower().endswith("mmproj-muse-glimmer-1.5-30b-abliterated-%s.gguf" % (
             "bf16" if expected_profile.endswith("bf16") else "q8_0")), args
-        assert "--device" in args and args[args.index("--device") + 1] == "Vulkan0", args
+        expected_device = "Vulkan0" if expected_ctx <= 131072 else "Vulkan0,Vulkan1"
+        expected_split = "none" if expected_ctx <= 131072 else "layer"
+        assert "--device" in args and args[args.index("--device") + 1] == expected_device, args
+        assert args[args.index("--split-mode") + 1] == expected_split, args
+        assert args[args.index("--ctx-size") + 1] == str(expected_ctx), args
         saved_before = json.loads(original_config.decode("utf-8-sig"))
         started = time.time()
         tab.start()
@@ -158,6 +166,7 @@ try:
         assert saved_after["llama_server"].get("profile") == expected_profile, saved_after
         result["checks"][preset_name] = {
             "profile": expected_profile, "settings": settings, "command": command,
+            "ctx": expected_ctx, "device": expected_device, "split_mode": expected_split,
             "exe": exe, "args": args, "started": True,
             "start_call_seconds": round(time.time() - started, 2), "health_after_seconds": waited,
             "probe": info, "status": status, "lan_health": lan_health, "lan_health_url": "http://%s:8080/health" % result["lan_ip"],
