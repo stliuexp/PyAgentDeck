@@ -38,6 +38,7 @@ EXAMPLE_FILE = "pyagentdeck.example.json"
 CONFIG_VERSION = 1
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KV_TYPES = ("f16", "q8_0", "q4_0")
+DEFAULT_MODEL_PROFILE = "qwen4-35b-a3b"
 UNSET = object()  # "argument not given" for partial updates and lazy loading
 
 # What a detected service gets when its launch command does not state a value.
@@ -114,8 +115,19 @@ def normalize_llama_server(raw):
         if not isinstance(value, bool):
             raise DeckConfigError(tr("llama_server.%s must be true or false") % key)
         server[key] = value
-    return {key: server[key] for key in (
+    profile = raw.get("profile", "")
+    if profile is None:
+        profile = ""
+    if not isinstance(profile, str):
+        raise DeckConfigError(tr("llama_server.profile must be a string"))
+    profile = profile.strip()
+    if profile == DEFAULT_MODEL_PROFILE:
+        profile = ""  # default stays implicit so existing config files are unchanged
+    result = {key: server[key] for key in (
         "build", "ctx", "kv", "mtp", "cpu_moe", "batch", "ubatch", "verbose", "port")}
+    if profile:
+        result["profile"] = profile
+    return result
 
 
 def _normalize_remote(raw):

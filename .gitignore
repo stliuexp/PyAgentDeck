@@ -23,10 +23,15 @@
 !/scripts/test_remote_control.py
 !/scripts/test_i18n.py
 !/scripts/test_deck_config.py
+!/scripts/test_muse_glimmer.py
+!/scripts/test_local_model_profiles.py
+!/scripts/local_smoke_test.py
 
 # Local configuration: config\pyagentdeck.json can hold API keys and machine
-# paths, so it is never tracked. Only the example template belongs in the repo.
+# paths, so it is never tracked. The example template and the non-secret model
+# catalog (relative paths, source revisions, hashes) belong in the repo.
 !/config/
 /config/*
 !/config/pyagentdeck.example.json
+!/config/models.json
 /config/pyagentdeck.json

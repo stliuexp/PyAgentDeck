@@ -45,7 +45,7 @@ from remote_profile import (  # noqa: E402
     ProfileError, blank_profile, default_profile_path, load_profile, normalize_profile, save_profile, seed_profile,
 )
 from deck_config import (  # noqa: E402
-    UNSET, DeckConfigError, default_config_path, load_config as load_deck_config, update_config,
+    DEFAULT_MODEL_PROFILE, UNSET, DeckConfigError, default_config_path, load_config as load_deck_config, update_config,
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -54,19 +54,81 @@ KEEP = object()  # "keep the last value" for ServerTab.refresh
 
 # ---------------------------------------------------------------- llama.cpp settings
 
+MODEL_QWEN4 = "qwen4-35b-a3b"
+MODEL_MUSE = "muse-glimmer-1.5-30b-abliterated"
+
+# Models shown at the top of the llama.cpp server tab, in display order.
+# Each model owns the presets listed below; preset display strings are the
+# keys in PRESETS. The default preset is applied when the operator chooses a
+# model from the selector.
+MODELS = {
+    MODEL_QWEN4: {
+        "label": "Qwen4-35B-A3B (original)",
+        "presets": [
+            "128K 单卡（本机）",
+            "256K 双卡（本机）",
+            "512K 双卡（本机）",
+            "1M 双卡（本机）",
+            "1M 推荐",
+            "512K 推荐",
+            "256K 推荐",
+            "128K 默认",
+        ],
+        "default_preset": "128K 单卡（本机）",
+    },
+    MODEL_MUSE: {
+        "label": "Muse-Glimmer 1.5 30B abliterated",
+        "presets": ["128K BF16（本机）", "128K Q8_0（本机）"],
+        "default_preset": "128K BF16（本机）",
+    },
+}
+MODEL_ORDER = tuple(MODELS)
+
 # what TUTORIAL.md 3.3 measured; gpu is what the server holds in GPU memory and what is left
 PRESETS = {
-    "1M 推荐": dict(ctx=1048576, kv="q8_0", mtp=False, cpu_moe=18, batch=1024, ubatch=1024,
+    "1M 推荐": dict(model=MODEL_QWEN4, ctx=1048576, kv="q8_0", mtp=False, cpu_moe=18, batch=1024, ubatch=1024,
                    gpu="28.6 GiB，余约 4.8 GiB"),
-    "512K 推荐": dict(ctx=524288, kv="q8_0", mtp=True, cpu_moe=8, batch=2048, ubatch=2048,
+    "512K 推荐": dict(model=MODEL_QWEN4, ctx=524288, kv="q8_0", mtp=True, cpu_moe=8, batch=2048, ubatch=2048,
                      gpu="28.6 GiB，余约 4.8 GiB"),
-    "256K 推荐": dict(ctx=262144, kv="f16", mtp=True, cpu_moe=0, batch=4096, ubatch=2048,
+    "256K 推荐": dict(model=MODEL_QWEN4, ctx=262144, kv="f16", mtp=True, cpu_moe=0, batch=4096, ubatch=2048,
                      gpu="约 30.4 GiB，余约 3 GiB"),
-    "128K 默认": dict(ctx=131072, kv="f16", mtp=True, cpu_moe=0, batch=4096, ubatch=2048,
+    "128K 默认": dict(model=MODEL_QWEN4, ctx=131072, kv="f16", mtp=True, cpu_moe=0, batch=4096, ubatch=2048,
                      gpu="26.1 GiB，余约 6.5 GiB"),
+    # Local presets added for this deployment: 2x Radeon AI PRO R9700 32 GB,
+    # llama.cpp b13368 Vulkan.  serve.ps1 chooses one GPU for <=128K and
+    # dual-GPU layer split for larger contexts.  Values follow the measured
+    # local configuration (q8_0 KV, MTP depth 2, batch 2048 / ubatch 512).
+    "1M 双卡（本机）": dict(model=MODEL_QWEN4, ctx=1048576, kv="q8_0", mtp=True, cpu_moe=0, batch=2048, ubatch=512,
+                           gpu="双卡 layer：约 46.2 GiB／总 63.7 GiB"),
+    "512K 双卡（本机）": dict(model=MODEL_QWEN4, ctx=524288, kv="q8_0", mtp=True, cpu_moe=0, batch=2048, ubatch=512,
+                            gpu="双卡 layer：约 35.7 GiB／总 63.7 GiB"),
+    "256K 双卡（本机）": dict(model=MODEL_QWEN4, ctx=262144, kv="q8_0", mtp=True, cpu_moe=0, batch=2048, ubatch=512,
+                            gpu="双卡 layer：约 30.8 GiB／总 63.7 GiB"),
+    "128K 单卡（本机）": dict(model=MODEL_QWEN4, ctx=131072, kv="q8_0", mtp=True, cpu_moe=0, batch=2048, ubatch=512,
+                            gpu="单卡 Vulkan0：约 27.4 GiB／总 31.9 GiB"),
+    # Local Muse-Glimmer 1.5 30B abliterated presets (text Q4_K_M from
+    # satellitedown + the user's mmproj BF16/Q8_0 from orcarouter).  Both
+    # combinations passed real text + image inference at 32K and 128K on one
+    # R9700 with llama.cpp b13844 (q8_0 KV, batch 4096 / ubatch 2048).
+    "128K BF16（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-bf16", build="b13844",
+                                         ctx=131072, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
+                                         gpu="单卡 Vulkan0；32K 与 128K 已实测文字+视觉"),
+    "128K Q8_0（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-q8_0", build="b13844",
+                                         ctx=131072, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
+                                         gpu="单卡 Vulkan0；32K 与 128K 已实测文字+视觉"),
 }
 CUSTOM = "自定义"
 KV_TYPES = ("f16", "q8_0", "q4_0")
+PROFILE_BUILDS = {
+    DEFAULT_MODEL_PROFILE: "b13368",
+    "muse-glimmer-bf16": "b13844",
+    "muse-glimmer-q8_0": "b13844",
+}
+MODEL_FOR_PROFILE = {
+    DEFAULT_MODEL_PROFILE: MODEL_QWEN4,
+    "muse-glimmer-bf16": MODEL_MUSE,
+    "muse-glimmer-q8_0": MODEL_MUSE,
+}
 
 def available_builds():
     """The folders under llama-cuda that hold a llama-server.exe, newest name first."""
@@ -89,6 +151,8 @@ def serve_arguments(s):
         args += ["-ExtraArgs", " ".join(extra)]
     if s["verbose"]:
         args.append("-LogVerbose")
+    if s.get("profile") and s["profile"] != DEFAULT_MODEL_PROFILE:
+        args += ["-ModelProfile", s["profile"]]
     return args
 
 def command_line(args):
@@ -1196,8 +1260,13 @@ class ServerTab(ttk.Frame):
         self.build_choices = list(self.builds)
         if configured.get("build") and configured["build"] not in self.build_choices:
             self.build_choices.insert(0, configured["build"])  # saved/remote build: selectable, not startable
+        preferred_build = PROFILE_BUILDS.get(configured.get("profile") or DEFAULT_MODEL_PROFILE, "b13368")
+        configured_profile = configured.get("profile") or DEFAULT_MODEL_PROFILE
+        configured_model = MODEL_FOR_PROFILE.get(configured_profile, MODEL_QWEN4)
         self.s = {
-            "build": tk.StringVar(value=next((b for b in ("b13363", "b12986") if b in self.builds),
+            "model": tk.StringVar(value=configured_model),
+            "profile": tk.StringVar(value=configured_profile),
+            "build": tk.StringVar(value=next((b for b in (preferred_build, "b13368", "b13363", "b12986") if b in self.builds),
                                              self.builds[0] if self.builds else (configured.get("build") or ""))),
             "ctx": tk.StringVar(), "kv": tk.StringVar(), "mtp": tk.BooleanVar(value=False),
             "cpu_moe": tk.StringVar(), "batch": tk.StringVar(), "ubatch": tk.StringVar(),
@@ -1212,11 +1281,10 @@ class ServerTab(ttk.Frame):
             self.s[name].trace_add("write", self._sync)
         self.s["port"].trace_add("write", self._port_changed)
         self.s["command"].trace_add("write", lambda *_: self._show_command())
-        self.s["preset"].set(next(iter(PRESETS)))
         if configured:
             self._apply_config(configured)
         else:
-            self.apply_preset()
+            self.select_model(DEFAULT_MODEL_PROFILE if DEFAULT_MODEL_PROFILE in MODELS else MODEL_ORDER[0])
         self.refresh()
         threading.Thread(target=watched, args=(self.closing, self._watch_once, 2.0), daemon=True).start()
         self.poll_id = self.after(150, self.drain)
@@ -1235,36 +1303,47 @@ class ServerTab(ttk.Frame):
             ttk.Combobox(params, textvariable=var, values=values, width=width,
                          state="readonly" if readonly else "normal").grid(row=row, column=column, sticky="ew", padx=(0, 14))
 
-        label(0, 1, tr("Build"))
-        combo(0, 1, s["build"], self.build_choices, 10, readonly=True)
-        label(0, 3, tr("Context (tokens)"))
-        combo(0, 3, s["ctx"], ["131072", "262144", "524288", "1048576"], 12)
-        label(0, 5, tr("Port"))
-        ttk.Entry(params, textvariable=s["port"], width=8).grid(row=0, column=5, sticky="w", padx=(0, 14))
+        # First choose the model; the Preset list below is then restricted to
+        # that model's presets. Build, context and the remaining parameters
+        # come after these two selectors.
+        label(0, 1, tr("Model"))
+        self.model_box = ttk.Combobox(
+            params, values=[tr(MODELS[model]["label"]) for model in MODEL_ORDER],
+            state="readonly", width=48)
+        self.model_box.set(tr(MODELS[s["model"].get()]["label"]))
+        self.model_box.grid(row=0, column=1, columnspan=5, sticky="ew", padx=(0, 14))
+        self.model_box.bind("<<ComboboxSelected>>", self._model_selected)
 
-        label(1, 1, tr("KV type"))
-        combo(1, 1, s["kv"], KV_TYPES, 8, readonly=True)
-        label(1, 3, tr("Expert layers kept in system memory"))
-        ttk.Spinbox(params, textvariable=s["cpu_moe"], from_=0, to=41, width=5).grid(row=1, column=3, sticky="w", padx=(0, 14))
-        label(1, 5, "batch / ubatch")
+        label(1, 1, tr("Preset"))
+        self.preset_box = ttk.Combobox(
+            params, textvariable=s["preset"], values=self._preset_choices(s["model"].get()),
+            state="readonly", width=34)
+        self.preset_box.grid(row=1, column=1, sticky="w", pady=(8, 0), padx=(0, 14))
+        self.preset_box.bind("<<ComboboxSelected>>", lambda _event: self.apply_preset())
+        label(1, 3, tr("VRAM usage"))
+        ttk.Label(params, textvariable=s["gpu"], foreground="#555").grid(row=1, column=3, columnspan=3, sticky="w", pady=(8, 0))
+
+        label(2, 1, tr("Build"))
+        combo(2, 1, s["build"], self.build_choices, 10, readonly=True)
+        label(2, 3, tr("Context (tokens)"))
+        combo(2, 3, s["ctx"], ["131072", "262144", "524288", "1048576"], 12)
+        label(2, 5, tr("Port"))
+        ttk.Entry(params, textvariable=s["port"], width=8).grid(row=2, column=5, sticky="w", padx=(0, 14))
+
+        label(3, 1, tr("KV type"))
+        combo(3, 1, s["kv"], KV_TYPES, 8, readonly=True)
+        label(3, 3, tr("Expert layers kept in system memory"))
+        ttk.Spinbox(params, textvariable=s["cpu_moe"], from_=0, to=41, width=5).grid(row=3, column=3, sticky="w", padx=(0, 14))
+        label(3, 5, "batch / ubatch")
         pair = ttk.Frame(params)
-        pair.grid(row=1, column=5, sticky="w", padx=(0, 14))
+        pair.grid(row=3, column=5, sticky="w", padx=(0, 14))
         ttk.Spinbox(pair, textvariable=s["batch"], from_=256, to=8192, increment=256, width=6).pack(side="left")
         ttk.Spinbox(pair, textvariable=s["ubatch"], from_=256, to=8192, increment=256, width=6).pack(side="left", padx=(4, 0))
 
         ttk.Checkbutton(params, text=tr("MTP speculative decoding (18–27 percent faster generation, uses an extra compute buffer)"), variable=s["mtp"]).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+            row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Checkbutton(params, text=tr("Verbose log (-v also writes full model output to the log)"), variable=s["verbose"]).grid(
-            row=2, column=3, columnspan=3, sticky="w", pady=(8, 0))
-
-        label(3, 1, tr("Preset"))
-        self.preset_box = ttk.Combobox(
-            params, textvariable=s["preset"], values=[tr(key) for key in PRESETS] + [tr(CUSTOM)],
-            state="readonly", width=12)
-        self.preset_box.grid(row=3, column=1, sticky="w", pady=(8, 0), padx=(0, 14))
-        self.preset_box.bind("<<ComboboxSelected>>", lambda _event: self.apply_preset())
-        label(3, 3, tr("VRAM usage"))
-        ttk.Label(params, textvariable=s["gpu"], foreground="#555").grid(row=3, column=3, columnspan=3, sticky="w", pady=(8, 0))
+            row=4, column=3, columnspan=3, sticky="w", pady=(8, 0))
 
         cmd = ttk.LabelFrame(self, text=tr("Command (same as clicking Start; also usable on the command line)"), padding=10)
         cmd.grid(row=1, column=0, sticky="ew", pady=(10, 0))
@@ -1311,6 +1390,42 @@ class ServerTab(ttk.Frame):
         ttk.Label(bar, text=tr("The log is kept only in this window and is lost when it closes; click Save log to keep a copy."), foreground="#555").pack(
             side="left", padx=(12, 0))
 
+    # -- model and preset selection
+
+    def _model_label(self, model_id):
+        return tr(MODELS[model_id]["label"])
+
+    def _preset_choices(self, model_id):
+        """The preset list for one model, plus the custom entry."""
+        return [tr(name) for name in MODELS.get(model_id, {}).get("presets", [])] + [tr(CUSTOM)]
+
+    def _model_selected(self, _event=None):
+        """The user picked a model: switch the preset list and apply its default preset."""
+        if self.applying:
+            return
+        label = self.model_box.get()
+        model = next((mid for mid in MODEL_ORDER if self._model_label(mid) == label), None)
+        if model and model != self.s["model"].get():
+            self.select_model(model)
+
+    def select_model(self, model_id, preset=None):
+        """Choose a model, restrict the preset list to it, and apply a preset."""
+        if model_id not in MODELS:
+            raise ConfigError("Unknown model: %s" % model_id)
+        chosen = preset or MODELS[model_id].get("default_preset")
+        self.applying = True
+        try:
+            self.s["model"].set(model_id)
+            self.model_box.set(self._model_label(model_id))
+            self.preset_box.configure(values=self._preset_choices(model_id))
+        finally:
+            self.applying = False
+        if chosen:
+            self.s["preset"].set(tr(chosen))
+            self.apply_preset()
+        else:
+            self._sync()
+
     # -- settings
 
     def _port_changed(self, *_ignored):
@@ -1341,13 +1456,22 @@ class ServerTab(ttk.Frame):
             raise ConfigError(tr("KV type must be f16, q8_0 or q4_0"))
         if not s["build"].get():
             raise ConfigError(tr("llama-server.exe not found: llama-cuda\\ should contain a build directory such as b13363"))
-        return dict(build=s["build"].get(), kv=s["kv"].get(), mtp=bool(s["mtp"].get()),
-                    verbose=bool(s["verbose"].get()), **numbers)
+        result = dict(build=s["build"].get(), kv=s["kv"].get(), mtp=bool(s["mtp"].get()),
+                      verbose=bool(s["verbose"].get()), **numbers)
+        if s["profile"].get() and s["profile"].get() != DEFAULT_MODEL_PROFILE:
+            result["profile"] = s["profile"].get()
+        return result
 
     def _apply_config(self, values):
         """Fill the launch fields from a validated config llama_server section."""
         self.applying = True
         try:
+            profile = values.get("profile") or DEFAULT_MODEL_PROFILE
+            model = MODEL_FOR_PROFILE.get(profile, MODEL_QWEN4)
+            self.s["profile"].set(profile)
+            self.s["model"].set(model)
+            self.model_box.set(self._model_label(model))
+            self.preset_box.configure(values=self._preset_choices(model))
             for key in ("build", "ctx", "kv", "cpu_moe", "batch", "ubatch", "port"):
                 if values.get(key) not in (None, ""):
                     self.s[key].set(str(values[key]))
@@ -1377,9 +1501,18 @@ class ServerTab(ttk.Frame):
             return
         self.applying = True
         try:
+            target_profile = PRESETS[name].get("profile", DEFAULT_MODEL_PROFILE)
+            target_model = PRESETS[name].get("model") or MODEL_FOR_PROFILE.get(target_profile, MODEL_QWEN4)
+            self.s["model"].set(target_model)
+            self.model_box.set(self._model_label(target_model))
+            self.preset_box.configure(values=self._preset_choices(target_model))
             for key in ("ctx", "kv", "mtp", "cpu_moe", "batch", "ubatch"):
                 value = PRESETS[name][key]
                 self.s[key].set(value if isinstance(self.s[key], tk.BooleanVar) else str(value))
+            self.s["profile"].set(target_profile)
+            target_build = PRESETS[name].get("build") or PROFILE_BUILDS.get(target_profile)
+            if target_build and (target_build in self.builds or target_build == self.s["build"].get()):
+                self.s["build"].set(target_build)
         finally:
             self.applying = False
         self._sync()
@@ -1396,8 +1529,19 @@ class ServerTab(ttk.Frame):
             self.s["preset"].set(tr(CUSTOM))
             return
         self.s["command"].set(command_line(serve_arguments(current)))
-        name = next((name for name, preset in PRESETS.items()
-                     if all(current[key] == preset[key] for key in ("ctx", "kv", "mtp", "cpu_moe", "batch", "ubatch"))), CUSTOM)
+        current_profile = current.get("profile", DEFAULT_MODEL_PROFILE)
+        current_build = current["build"]
+        current_model = MODEL_FOR_PROFILE.get(current_profile)
+        if current_model and current_model != self.s["model"].get():
+            self.s["model"].set(current_model)
+            self.model_box.set(self._model_label(current_model))
+            self.preset_box.configure(values=self._preset_choices(current_model))
+        current_model = self.s["model"].get()
+        candidates = MODELS.get(current_model, {}).get("presets", [])
+        name = next((name for name in candidates
+                     if name in PRESETS and PRESETS[name].get("profile", DEFAULT_MODEL_PROFILE) == current_profile
+                     and (PRESETS[name].get("build") or PROFILE_BUILDS.get(PRESETS[name].get("profile", DEFAULT_MODEL_PROFILE))) == current_build
+                     and all(current[key] == PRESETS[name][key] for key in ("ctx", "kv", "mtp", "cpu_moe", "batch", "ubatch"))), CUSTOM)
         self.s["preset"].set(tr(name))
         self.s["gpu"].set(tr(PRESETS[name]["gpu"]) if name in PRESETS
                           else tr("Custom parameters: VRAM usage unknown. Enable Verbose log when starting; the log lists the size of each block."))
@@ -1626,9 +1770,14 @@ class ServerTab(ttk.Frame):
             self.flash(tr("Log saved to ") + chosen)
 
     def retranslate(self):
+        model = self.s["model"].get()
+        self.model_box.configure(values=[self._model_label(mid) for mid in MODEL_ORDER])
+        if model in MODELS:
+            self.model_box.set(self._model_label(model))
+            self.preset_box.configure(values=self._preset_choices(model))
         chosen = i18n.to_msgid(self.s["preset"].get())
-        key = next((name for name in PRESETS if i18n.to_msgid(name) == chosen), None)
-        self.preset_box.configure(values=[tr(name) for name in PRESETS] + [tr(CUSTOM)])
+        candidates = MODELS.get(model, {}).get("presets", [])
+        key = next((name for name in candidates if i18n.to_msgid(name) == chosen), None)
         self.s["preset"].set(tr(key) if key else tr(CUSTOM))
         self._sync()
         self.refresh()

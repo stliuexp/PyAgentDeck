@@ -649,13 +649,24 @@ tab = tool.server
 builds = app.available_builds()
 build = tab.s["build"].get()
 if builds:
-    check("server tab: the newest build is chosen", build == max(builds), build)
-    check("server tab: starts on the 1M preset",
-          tab.s["preset"].get() == "1M 推荐" and tab.s["gpu"].get().startswith("28.6 GiB"), (tab.s["preset"].get(), tab.s["gpu"].get()))
-    check("server tab: command for 1M", tab.s["command"].get() == (
+    check("server tab: the default Qwen4-compatible build is chosen", build == "b13368" and build in builds, build)
+    check("server tab: Qwen4 is the default model and only its presets are listed",
+          tab.s["model"].get() == app.MODEL_QWEN4
+          and tab.model_box.get() == app.tr(app.MODELS[app.MODEL_QWEN4]["label"])
+          and list(tab.preset_box.cget("values")) == [app.tr(n) for n in app.MODELS[app.MODEL_QWEN4]["presets"]] + [app.tr(app.CUSTOM)],
+          (tab.s["model"].get(), tab.model_box.get(), tab.preset_box.cget("values")))
+    check("server tab: starts on the local 128K single-GPU preset",
+          tab.s["preset"].get() == "128K 单卡（本机）" and tab.s["gpu"].get() == app.PRESETS["128K 单卡（本机）"]["gpu"],
+          (tab.s["preset"].get(), tab.s["gpu"].get()))
+    check("server tab: default local command",
+          tab.s["command"].get() == 'serve.cmd -Build %s -Ctx 131072 -Port 9931 -KvType q8_0 -ExtraArgs "--batch-size 2048 --ubatch-size 512"' % build,
+          tab.s["command"].get())
+    tab.s["preset"].set("1M 推荐")
+    tab.apply_preset()
+    check("server tab: command for upstream 1M preset", tab.s["command"].get() == (
         'serve.cmd -Build %s -Ctx 1048576 -Port 9931 -KvType q8_0 -NoMtp -ExtraArgs "--n-cpu-moe 18 --batch-size 1024 --ubatch-size 1024"' % build),
         tab.s["command"].get())
-    check("server tab: 1M preset has MTP off", tab.s["mtp"].get() is False and tab.s["cpu_moe"].get() == "18")
+    check("server tab: upstream 1M preset has MTP off", tab.s["mtp"].get() is False and tab.s["cpu_moe"].get() == "18")
     for name, wanted in (
             ("512K 推荐", 'serve.cmd -Build %s -Ctx 524288 -Port 9931 -KvType q8_0 -ExtraArgs "--n-cpu-moe 8 --batch-size 2048 --ubatch-size 2048"'),
             ("256K 推荐", "serve.cmd -Build %s -Ctx 262144 -Port 9931 -KvType f16"),

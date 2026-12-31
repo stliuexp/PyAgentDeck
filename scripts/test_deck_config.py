@@ -296,7 +296,7 @@ try:
                   and tab.s["batch"].get() == "4096" and tab.s["ubatch"].get() == "2048", {
                       k: v.get() for k, v in tab.s.items()})
             check("window: the configured build is selectable and the command preview is complete",
-                  tab.build_choices == [BUILD]
+                  BUILD in tab.build_choices
                   and tab.s["command"].get() == "serve.cmd -Build %s -Ctx 131072 -Port %d -KvType q8_0" % (BUILD, port),
                   (tab.build_choices, tab.s["command"].get()))
             remote = tool.remote

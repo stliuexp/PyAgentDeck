@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "workspace_root": "..",
+  "notes": "Model catalog for the workspace-adapted PyAgentDeck. Paths are relative to workspace_root (the parent of the PyAgentDeck folder). Only profiles with available=true are runnable by serve.ps1; unsupported files are documented here instead of being offered as working models.",
+  "profiles": [
+    {
+      "id": "qwen4-35b-a3b",
+      "label": "Qwen4-35B-A3B（原版 UD-Q4_K_XL）",
+      "family": "qwen4",
+      "build": "b13368",
+      "alias": "qwen4-35b-a3b",
+      "model": "models\\Qwen4-35B-A3B-GGUF\\UD-Q4_K_XL\\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+      "mmproj": "models\\Qwen4-35B-A3B-GGUF\\mmproj-BF16.gguf",
+      "available": true,
+      "engine": "llama.cpp Vulkan",
+      "source": "unsloth/Qwen4-35B-A3B-GGUF",
+      "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+      "notes": "原版 Qwen4-35B-A3B；128K 单卡与 256K/512K/1M 双卡预设保持可用。"
+    },
+    {
+      "id": "muse-glimmer-bf16",
+      "label": "Muse-Glimmer 1.5 30B abliterated + mmproj BF16",
+      "family": "muse-glimmer",
+      "build": "b13844",
+      "alias": "muse-glimmer-1.5-30b-abliterated",
+      "model": "models\\Muse-Glimmer-1.5-30B-Abliterated-GGUF\\Muse-Glimmer-1.5-30B-Abliterated-Q4_K_M.gguf",
+      "mmproj": "models\\mmproj-Muse-Glimmer-1.5-30B-abliterated-BF16\\mmproj-Muse-Glimmer-1.5-30B-abliterated-BF16.gguf",
+      "model_sha256": "7c79235d4ab4a66bbe2c131199a7e41644138ab03c997602a2fdfd4c1e4f2eb1",
+      "mmproj_sha256": "a257fac481415f062d9eb628b08c32691b5e68239d53eacec056eaf162a39257",
+      "available": true,
+      "engine": "llama.cpp Vulkan b13844",
+      "source": "satellitedown/Muse-Glimmer-1.5-30B-Abliterated-GGUF + orcarouter mmproj (local)",
+      "revision": "6cba64063998a1e9aa485b37a5632ca28f529e96",
+      "notes": "视觉投影 BF16（3.59 GiB）。需要配套 Q4_K_M 文本主模型；llama.cpp 需 b13436+。"
+    },
+    {
+      "id": "muse-glimmer-q8_0",
+      "label": "Muse-Glimmer 1.5 30B abliterated + mmproj Q8_0",
+      "family": "muse-glimmer",
+      "build": "b13844",
+      "alias": "muse-glimmer-1.5-30b-abliterated",
+      "model": "models\\Muse-Glimmer-1.5-30B-Abliterated-GGUF\\Muse-Glimmer-1.5-30B-Abliterated-Q4_K_M.gguf",
+      "mmproj": "models\\mmproj-Muse-Glimmer-1.5-30B-abliterated-Q8_0\\mmproj-Muse-Glimmer-1.5-30B-abliterated-Q8_0.gguf",
+      "model_sha256": "7c79235d4ab4a66bbe2c131199a7e41644138ab03c997602a2fdfd4c1e4f2eb1",
+      "mmproj_sha256": "ee80aa388049941cda3c4a062614874c40b65ef6fd14c22ed0607ba7506fbcd0",
+      "available": true,
+      "engine": "llama.cpp Vulkan b13844",
+      "source": "satellitedown/Muse-Glimmer-1.5-30B-Abliterated-GGUF + orcarouter mmproj (local)",
+      "revision": "6cba64063998a1e9aa485b37a5632ca28f529e96",
+      "notes": "视觉投影 Q8_0（1.96 GiB）。与 BF16 投影相比显存更省，精度请以实际任务权衡。"
+    },
+    {
+      "id": "qwen4-35b-a3b-ultra-abliterated",
+      "label": "Qwen4-35B-A3B Ultra abliterated（Strata .strata，不可用）",
+      "family": "strata",
+      "alias": "qwen4-35b-a3b-ultra-abliterated",
+      "model": "models\\Qwen4-35B-A3B-Ultra-abliterated\\Qwen4-35B-A3B-Ultra-abliterated.strata",
+      "mmproj": "",
+      "available": false,
+      "engine": "Strata（如需运行）",
+      "source": "SC117/Qwen4-35B-A3B-abliterated-Strata",
+      "revision": "3f9acd6430acda98cd9996cc2fa5e68a58acae51",
+      "reason": "本地文件头是 STRA（Strata v1.2 容器），不是 GGUF；llama.cpp 报 invalid magic characters: 'STRA', expected 'GGUF'，因此不能被 llama.cpp 加载。Strata README 说明还需 PLE（Q4 或 Q8_0）+ tokenizer 目录，本目录当前缺失。"
+    }
+  ]
+}

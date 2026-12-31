@@ -6,7 +6,7 @@ Four tabs:
 
 | Tab | What it does |
 |---|---|
-| **llama.cpp server** | Starts and stops `llama-server` with a preset (1M / 512K / 256K / 128K context) or your own settings. Polls `/health` every 2 seconds and shows the state, model, context window, response time, process memory and free system memory. Shows the server's log. |
+| **llama.cpp server** | Starts and stops `llama-server`. Choose a **Model** first, then one of that model's **Preset** entries (1M / 512K / 256K / 128K or local hardware presets), then adjust Build, context and other settings if needed. Polls `/health` every 2 seconds and shows the state, model, context window, response time, process memory and free system memory. Shows the server's log. |
 | **Remote service** | Loads or unloads a model through Radiance's `/admin/fleet` and `/admin/models/:id/:action` API. With an optional restricted SSH key it can also start or stop the Radiance Docker container. |
 | **OpenCode** | Writes the server into `opencode.jsonc` (`providers.<id>` and the top-level `model`) with an optional Bearer API key, or removes it. |
 | **Codex** | Writes the server into a Codex profile file (`<profile>.config.toml`, used with `--profile <profile>`), or removes it. It stores an optional bearer token in the profile and turns off the OpenAI-hosted `web_search` tool, which an OpenAI-compatible server may not provide. |
@@ -31,7 +31,7 @@ When the window starts it reads `config\pyagentdeck.json` from the project folde
 
 | Section | Filled into | Notes |
 | --- | --- | --- |
-| `llama_server` | **llama.cpp server** tab | `build`, `ctx`, `kv`, `mtp`, `cpu_moe`, `batch`, `ubatch`, `verbose`, `port`. A successful **Start** writes the launch settings back to this section; **Save to config** saves them without starting. A saved build that is not in `llama-cuda\` stays selectable (so the preview and port still work), but **Start** refuses it with a message. |
+| `llama_server` | **llama.cpp server** tab | `build`, `ctx`, `kv`, `mtp`, `cpu_moe`, `batch`, `ubatch`, `verbose`, `port`, and optional `profile`. `profile` is the model profile id from `config\models.json`; it is omitted for the default Qwen4 profile. A successful **Start** writes the launch settings back to this section; **Save to config** saves them without starting. A saved build that is not in `llama-cuda\` stays selectable (so the preview and port still work), but **Start** refuses it with a message. |
 | `remote` | **Remote service** tab | Same shape as the per-user remote profile: `base_url`, `api_key`, `model`, `ssh` (`enabled`, `host`, `port`, `user`, `key_path`, `known_hosts_path`). A complete section takes precedence over `%APPDATA%\PyAgentDeck\remote.json` and connects immediately; **Save and connect** updates both the project config and the per-user profile. |
 
 The file may hold an API key and machine-specific paths, so it is **ignored by git**; only `config\pyagentdeck.example.json` (the template, with an empty key) is tracked. Keep your real `config\pyagentdeck.json` out of commits. Copy the example and edit it, or create only the section you need:
@@ -64,7 +64,11 @@ Only the **llama.cpp server** tab needs the files below. The **Remote service**,
 - `llama-cuda\<build>\llama-server.exe`: the llama.cpp build. The build list in the window comes from these folders.
 - `models\`: the model files, with their paths in `serve.ps1`.
 
-The presets in `gui/llama_tools.py` (`PRESETS`) hold settings and GPU memory figures that were measured on one machine (an NVIDIA RTX Spark with a 33 GiB CUDA budget). Adjust them for your own setup. The default server address (`http://127.0.0.1:9931/v1`) and the default model name (`qwen4-35b-a3b`) are set in `gui/client_configs.py`.
+The presets in `gui/llama_tools.py` (`PRESETS`) hold settings and GPU memory figures that were measured on one machine. They are grouped by model in `MODELS`/`MODEL_ORDER`: the model selector at the top of the server tab shows only the presets belonging to the chosen model, and its default preset is applied on a model change. A preset may set `model`, `profile` and `build` in addition to the launch fields.
+
+`config\models.json` is the non-secret model catalog used by `serve.ps1 -ModelProfile <id>`. Each runnable profile records its model/mmproj paths (relative to the folder that contains `PyAgentDeck`), build folder, API alias, family and source revision/hashes. `serve.ps1` uses family-specific flags: Qwen4 keeps the original MoE/MTP settings; `muse-glimmer` uses the Muse vision projector with Flash Attention and `--jinja`. Entries with `available: false` are intentionally not offered as presets. Keep `config\pyagentdeck.json` local because it may contain API keys.
+
+The default server address (`http://127.0.0.1:9931/v1`) and the default model name (`qwen4-35b-a3b`) are set in `gui/client_configs.py`.
 
 ## Remote API servers
 
