@@ -52,11 +52,53 @@ if (-not $profile) { throw "Unknown ModelProfile: $ModelProfile (see config\mode
 if (-not $profile.available) {
   throw "ModelProfile '$ModelProfile' is not runnable with llama.cpp: $($profile.reason)"
 }
+$model = Join-Path $workspace ([string]$profile.model)
+$mmproj = if ($profile.mmproj) { Join-Path $workspace ([string]$profile.mmproj) } else { '' }
+
+# Qwen4 Ultra .strata is not GGUF: run it with the official Strata Terminal.
+# PyAgentDeck still starts and polls one owned process; strata_service.py
+# invokes `strata launch --no-tui`, then stays alive while /health answers.
+if ($profile.family -eq 'strata') {
+  $terminalRel = if ($profile.terminal) { [string]$profile.terminal } else { 'strata\terminal\current\bin\strata.cmd' }
+  $strataTerminal = Join-Path $workspace $terminalRel
+  $strataPython = Join-Path $workspace 'strata\terminal\current\python\python.exe'
+  $wrapper = Join-Path $root 'scripts\strata_service.py'
+  $modelDir = Split-Path -Parent $model
+  foreach ($file in @($strataTerminal, $strataPython, $wrapper, $model, $mmproj)) {
+    if (-not (Test-Path -LiteralPath $file)) { throw "Missing Strata component: $file" }
+  }
+  foreach ($companion in @(
+      'Qwen4-35B-A3B-PLE-Q4.gguf', 'Qwen4-35B-A3B-Vision.strata',
+      'Qwen4-35B-A3B-MTP.strata', 'Qwen4-35B-A3B-Loop.safetensors', 'tokenizer\tokenizer.json')) {
+    $file = Join-Path $modelDir $companion
+    if (-not (Test-Path -LiteralPath $file)) { throw "Missing Strata companion: $file" }
+  }
+  $access = if ($resolvedListen -in @('127.0.0.1', 'localhost', '::1')) { 'local' } else { 'lan' }
+  $serverArgs = @(
+    $wrapper,
+    '--terminal', $strataTerminal,
+    '--model-path', $model,
+    '--context', "$Ctx",
+    '--port', "$Port",
+    '--access', $access,
+    '--data-dir', (Join-Path $workspace 'strata'),
+    '--components-dir', (Join-Path $workspace 'strata\components'),
+    '--mtp', $(if ($NoMtp) { 'off' } else { 'on' }),
+    '--vision', 'on',
+    '--gpu', '0',
+    '--custom-label', 'Qwen4-35B-A3B-Ultra'
+  )
+  if ($PrintCommand) {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    @{ exe = $strataPython; args = $serverArgs } | ConvertTo-Json -Compress
+    return
+  }
+  & $strataPython @serverArgs
+  return
+}
 if (-not $Build) { $Build = [string]$profile.build }
 
 $exe = Join-Path $root "llama-cuda\$Build\llama-server.exe"
-$model = Join-Path $workspace ([string]$profile.model)
-$mmproj = if ($profile.mmproj) { Join-Path $workspace ([string]$profile.mmproj) } else { '' }
 $filesToCheck = @($exe, $model)
 if ($mmproj) { $filesToCheck += $mmproj }
 foreach ($file in $filesToCheck) {

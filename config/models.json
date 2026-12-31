@@ -51,16 +51,18 @@
     },
     {
       "id": "qwen4-35b-a3b-ultra-abliterated",
-      "label": "Qwen4-35B-A3B Ultra abliterated（Strata .strata，不可用）",
+      "label": "Qwen4-35B-A3B Ultra abliterated (Strata)",
       "family": "strata",
-      "alias": "qwen4-35b-a3b-ultra-abliterated",
+      "build": "strata-hip",
+      "alias": "qwen4-35b-a3b-custom-qwen4-35b-a3b-ultra",
       "model": "models\\Qwen4-35B-A3B-Ultra-abliterated\\Qwen4-35B-A3B-Ultra-abliterated.strata",
-      "mmproj": "",
-      "available": false,
-      "engine": "Strata（如需运行）",
+      "mmproj": "models\\Qwen4-35B-A3B-Ultra-abliterated\\Qwen4-35B-A3B-Vision.strata",
+      "terminal": "strata\\terminal\\current\\bin\\strata.cmd",
+      "available": true,
+      "engine": "Strata Terminal 0.2.48 · q4_lite HIP 0.1.100",
       "source": "SC117/Qwen4-35B-A3B-abliterated-Strata",
       "revision": "3f9acd6430acda98cd9996cc2fa5e68a58acae51",
-      "reason": "本地文件头是 STRA（Strata v1.2 容器），不是 GGUF；llama.cpp 报 invalid magic characters: 'STRA', expected 'GGUF'，因此不能被 llama.cpp 加载。Strata README 说明还需 PLE（Q4 或 Q8_0）+ tokenizer 目录，本目录当前缺失。"
+      "notes": "原生 STRA v1.2 容器，不是 GGUF；只能由 Strata 引擎加载。配套 PLE-Q4、Vision、MTP、Loop 与 tokenizer 已补齐并通过 SHA-256。当前预设使用 Radeon AI PRO R9700 的 HIP 后端、单卡 0、128K 上下文，文字+视觉实测通过。"
     }
   ]
 }

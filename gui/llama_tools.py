@@ -56,6 +56,7 @@ KEEP = object()  # "keep the last value" for ServerTab.refresh
 
 MODEL_QWEN4 = "qwen4-35b-a3b"
 MODEL_MUSE = "muse-glimmer-1.5-30b-abliterated"
+MODEL_QWEN4_ULTRA = "qwen4-35b-a3b-ultra-abliterated"
 
 # Models shown at the top of the llama.cpp server tab, in display order.
 # Each model owns the presets listed below; preset display strings are the
@@ -80,6 +81,11 @@ MODELS = {
         "label": "Muse-Glimmer 1.5 30B abliterated",
         "presets": ["128K BF16（本机）", "128K Q8_0（本机）", "1M 双卡 BF16（本机）", "1M 双卡 Q8_0（本机）"],
         "default_preset": "128K BF16（本机）",
+    },
+    MODEL_QWEN4_ULTRA: {
+        "label": "Qwen4-35B-A3B Ultra abliterated (Strata)",
+        "presets": ["128K（Strata 本机）"],
+        "default_preset": "128K（Strata 本机）",
     },
 }
 MODEL_ORDER = tuple(MODELS)
@@ -123,6 +129,11 @@ PRESETS = {
     "1M 双卡 Q8_0（本机）": dict(model=MODEL_MUSE, profile="muse-glimmer-q8_0", build="b13844",
                                        ctx=1048576, kv="q8_0", mtp=False, cpu_moe=0, batch=4096, ubatch=2048,
                                        gpu="双卡 layer；1M 已实测文字+视觉"),
+    # Native Strata profile (not GGUF): official Strata HIP engine, tested at
+    # 128K with PLE-Q4, Vision, MTP and Loop companions.
+    "128K（Strata 本机）": dict(model=MODEL_QWEN4_ULTRA, profile=MODEL_QWEN4_ULTRA, build="strata-hip",
+                                     ctx=131072, kv="f16", mtp=True, cpu_moe=0, batch=4096, ubatch=2048,
+                                     gpu="Strata HIP；单卡 0；128K 已实测文字+视觉"),
 }
 CUSTOM = "自定义"
 KV_TYPES = ("f16", "q8_0", "q4_0")
@@ -130,12 +141,16 @@ PROFILE_BUILDS = {
     DEFAULT_MODEL_PROFILE: "b13368",
     "muse-glimmer-bf16": "b13844",
     "muse-glimmer-q8_0": "b13844",
+    MODEL_QWEN4_ULTRA: "strata-hip",
 }
 MODEL_FOR_PROFILE = {
     DEFAULT_MODEL_PROFILE: MODEL_QWEN4,
     "muse-glimmer-bf16": MODEL_MUSE,
     "muse-glimmer-q8_0": MODEL_MUSE,
+    MODEL_QWEN4_ULTRA: MODEL_QWEN4_ULTRA,
 }
+STRATA_PROFILES = {MODEL_QWEN4_ULTRA}
+STRATA_BUILD = "strata-hip"
 
 def available_builds():
     """The folders under llama-cuda that hold a llama-server.exe, newest name first."""
@@ -180,6 +195,28 @@ def resolve_command(args):
         raise ConfigError(first or tr("serve.ps1 did not return a command to run"))
     command = json.loads(lines[-1])
     return command["exe"], [str(arg) for arg in command["args"]]
+
+
+def stop_strata_service():
+    """Stop the Strata runtime through the official Terminal CLI.
+
+    Strata's ``launch --no-tui`` detaches its runtime, so terminating the
+    foreground supervisor alone would leave the model process running.
+    """
+    workspace = os.path.dirname(ROOT)
+    terminal = os.path.join(workspace, "strata", "terminal", "current", "bin", "strata.cmd")
+    env = os.environ.copy()
+    env["STRATA_DATA_DIR"] = os.path.join(workspace, "strata")
+    env["STRATA_COMPONENTS_DIR"] = os.path.join(workspace, "strata", "components")
+    try:
+        result = subprocess.run(
+            [terminal, "launch", "--stop", "--output", "json"], env=env,
+            capture_output=True, timeout=90, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+    output = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace").strip()
+    return result.returncode == 0, output
+
 
 def probe(port, timeout=1.5):
     """None when no llama-server answers on the port, else its round-trip time and what /v1/models says."""
@@ -1261,20 +1298,27 @@ class ServerTab(ttk.Frame):
         self.health = self.private = self.available = None
         self.port = 9931
         self.applying = False
+        self.strata_active = False
         self.events = queue.Queue()
         self.closing = threading.Event()
         self.builds = available_builds()  # builds that can actually be started from this project
         self.build_choices = list(self.builds)
+        if STRATA_BUILD not in self.build_choices:
+            self.build_choices.append(STRATA_BUILD)  # Strata uses its own HIP engine, not llama-cuda
         if configured.get("build") and configured["build"] not in self.build_choices:
             self.build_choices.insert(0, configured["build"])  # saved/remote build: selectable, not startable
         preferred_build = PROFILE_BUILDS.get(configured.get("profile") or DEFAULT_MODEL_PROFILE, "b13368")
         configured_profile = configured.get("profile") or DEFAULT_MODEL_PROFILE
         configured_model = MODEL_FOR_PROFILE.get(configured_profile, MODEL_QWEN4)
+        if preferred_build == STRATA_BUILD:
+            initial_build = STRATA_BUILD
+        else:
+            initial_build = next((b for b in (preferred_build, "b13368", "b13363", "b12986") if b in self.builds),
+                                 self.builds[0] if self.builds else (configured.get("build") or ""))
         self.s = {
             "model": tk.StringVar(value=configured_model),
             "profile": tk.StringVar(value=configured_profile),
-            "build": tk.StringVar(value=next((b for b in (preferred_build, "b13368", "b13363", "b12986") if b in self.builds),
-                                             self.builds[0] if self.builds else (configured.get("build") or ""))),
+            "build": tk.StringVar(value=initial_build),
             "ctx": tk.StringVar(), "kv": tk.StringVar(), "mtp": tk.BooleanVar(value=False),
             "cpu_moe": tk.StringVar(), "batch": tk.StringVar(), "ubatch": tk.StringVar(),
             "verbose": tk.BooleanVar(value=False), "port": tk.StringVar(value="9931"),
@@ -1518,7 +1562,7 @@ class ServerTab(ttk.Frame):
                 self.s[key].set(value if isinstance(self.s[key], tk.BooleanVar) else str(value))
             self.s["profile"].set(target_profile)
             target_build = PRESETS[name].get("build") or PROFILE_BUILDS.get(target_profile)
-            if target_build and (target_build in self.builds or target_build == self.s["build"].get()):
+            if target_build and (target_build in self.build_choices or target_build == self.s["build"].get()):
                 self.s["build"].set(target_build)
         finally:
             self.applying = False
@@ -1586,7 +1630,8 @@ class ServerTab(ttk.Frame):
         except ConfigError as err:
             messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
-        if settings["build"] not in self.builds:
+        strata_requested = settings.get("profile") in STRATA_PROFILES
+        if not strata_requested and settings["build"] not in self.builds:
             messagebox.showerror(tr("Not started"), tr(
                 "llama-server.exe not found: llama-cuda\\%s\\llama-server.exe. Install that build next to this project or choose another build.") % (
                 settings["build"]), parent=self)
@@ -1616,6 +1661,7 @@ class ServerTab(ttk.Frame):
         except OSError as err:
             messagebox.showerror(tr("Not started"), str(err), parent=self)
             return
+        self.strata_active = strata_requested
         try:
             update_config(self.config_path, llama_server=settings)  # remember what was started
         except DeckConfigError as err:
@@ -1629,8 +1675,18 @@ class ServerTab(ttk.Frame):
     def stop(self, ask=True):
         """Stops the server this tab started, or after a confirmation one that was started another way."""
         if self.alive():
-            if ask and not messagebox.askyesno(tr("Stop"), tr("Stop the llama.cpp service started by this tool?"), parent=self):
+            prompt = ("Stop the Strata service started by this tool?" if self.strata_active
+                      else "Stop the llama.cpp service started by this tool?")
+            if ask and not messagebox.askyesno(tr("Stop"), tr(prompt), parent=self):
                 return False
+            if self.strata_active:
+                stopped, output = stop_strata_service()
+                for line in output.splitlines():
+                    if line.strip():
+                        self.log_line(line, own=True)
+                if not stopped:
+                    self.log_line("$ strata launch --stop did not confirm the stop; ending the supervisor", own=True)
+                self.strata_active = False
             self.proc.terminate()
             try:
                 self.proc.wait(timeout=15)
@@ -1665,8 +1721,9 @@ class ServerTab(ttk.Frame):
 
     def shutdown(self):
         """When the window closes, the server this tab started goes with it."""
-        if self.alive() and not messagebox.askyesno(
-                tr("Close"), tr("Closing stops the llama.cpp service started by this tool.\nClose anyway?"), parent=self):
+        prompt = ("Closing stops the Strata service started by this tool.\nClose anyway?" if self.strata_active
+                  else "Closing stops the llama.cpp service started by this tool.\nClose anyway?")
+        if self.alive() and not messagebox.askyesno(tr("Close"), tr(prompt), parent=self):
             return False
         if self.alive():
             self.stop(ask=False)
@@ -1687,7 +1744,8 @@ class ServerTab(ttk.Frame):
     def _watch_once(self):
         try:
             info = probe(self.port) if self.port else None
-            private = process_memory(self.proc.pid) if self.alive() and process_memory else None
+            private = (process_memory(self.proc.pid)
+                       if self.alive() and process_memory and not self.strata_active else None)
             available = system_available() if system_available else None
         except Exception:
             return

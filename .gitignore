@@ -26,6 +26,8 @@
 !/scripts/test_muse_glimmer.py
 !/scripts/test_local_model_profiles.py
 !/scripts/local_smoke_test.py
+!/scripts/strata_service.py
+!/scripts/test_strata_profile.py
 
 # Local configuration: config\pyagentdeck.json can hold API keys and machine
 # paths, so it is never tracked. The example template and the non-secret model
